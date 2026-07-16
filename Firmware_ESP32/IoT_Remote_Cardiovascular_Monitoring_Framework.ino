@@ -21,6 +21,15 @@ int ecgSampleCount = 0;
 unsigned long lastEcgSampleUs = 0;
 
 //=====================
+// Biến phục vụ BỘ LỌC THÔNG DẢI IIR (0.5Hz - 40Hz @250Hz)
+//=====================
+// Các mảng lưu trạng thái trước đó của bộ lọc
+float hp_x[2] = {0, 0};
+float hp_y[2] = {0, 0};
+float lp_x[2] = {0, 0};
+float lp_y[2] = {0, 0};
+
+//=====================
 // Cấu hình Thuật toán Huyết Áp (PTT)
 //=====================
 unsigned long lastEcgRPeakMs = 0;   // Thời điểm phát hiện đỉnh R của ECG
@@ -95,25 +104,25 @@ SemaphoreHandle_t i2cMutex;
 // Callback khi MAX30100 phát hiện một nhịp mạch đập
 void onBeatDetected()
 {
-    lastPpgPeakMs = millis(); // Ghi nhận thời gian đỉnh xung mạch máu ngoại vi
-    
+    lastPpgPeakMs = millis();
+
     // Nếu trước đó đã ghi nhận được đỉnh R của tim, tiến hành tính Huyết Áp
     if (rPeakDetected && (lastPpgPeakMs > lastEcgRPeakMs)) {
         unsigned long ptt = lastPpgPeakMs - lastEcgRPeakMs;
-        
-        // Giới hạn PTT sinh học hợp lệ thường nằm trong khoảng 150ms đến 500ms
+
+        // Giới hạn PTT sinh học hợp lệ nằm trong khoảng 150ms đến 500ms
         if (ptt >= 150 && ptt <= 500) {
-            // Công thức hồi quy tuyến tính thực nghiệm chuẩn hóa y tế cho PTT (diều chỉnh chỉ số 210 và 115 cho khớp chỉ số cơ thể)
+            // Công thức hồi quy tuyến tính (diều chỉnh chỉ số 210 và 115 cho khớp chỉ số cơ thể)
             systolicBP = 210.0 - (0.32 * ptt);
             diastolicBP = 115.0 - (0.15 * ptt);
-            
+
             // Giới hạn biên an toàn hiển thị dữ liệu tránh nhiễu thuật toán gây ảo số
             if (systolicBP < 90) systolicBP = 95;
             if (systolicBP > 160) systolicBP = 145;
             if (diastolicBP < 60) diastolicBP = 65;
             if (diastolicBP > 100) diastolicBP = 95;
           }
-        rPeakDetected = false; // Reset trạng thái để chờ chu kỳ tim tiếp theo
+        rPeakDetected = false;
     }
 }
 
@@ -161,6 +170,25 @@ void updateOLED(
     // }
 }
 
+// ====================================================
+// HÀM LỌC THÔNG DẢI SỐ (BANDPASS FILTER 0.5Hz - 40Hz)
+// ====================================================
+float applyBandpassFilter(float raw_input) {
+    // 1. Bộ lọc thông cao IIR (High-pass 0.5 Hz @ 250Hz sampling)
+    // Loại bỏ hiện tượng trôi đường nền (Baseline Wander)
+    float hp_out = 0.9937 * (hp_y[0] + raw_input - hp_x[0]);
+    hp_x[0] = raw_input;
+    hp_y[0] = hp_out;
+
+    // 2. Bộ lọc thông thấp IIR (Low-pass 40 Hz @ 250Hz sampling)
+    // Loại bỏ nhiễu cơ và nhiễu điện 50Hz/60Hz ngoại vi
+    float lp_out = 0.6682 * lp_y[0] + 0.1659 * (hp_out + lp_x[0]);
+    lp_x[0] = hp_out;
+    lp_y[0] = lp_out;
+
+    return lp_out;
+}
+
 // =====================
 // Read one ECG sample
 // =====================
@@ -168,16 +196,18 @@ int readECGSample() {
   if (digitalRead(LO_PLUS) == HIGH || digitalRead(LO_MINUS) == HIGH) {
     return 0; // electrode off
   }
-  int val = analogRead(ECG_PIN);
-  
-  // Thuật toán phát hiện đỉnh R bằng kỹ thuật lọc ngưỡng động đơn giản
-  if (val > ECG_R_THRESHOLD && lastEcgValueForPeak <= ECG_R_THRESHOLD) {
-      lastEcgRPeakMs = millis(); // Lưu lại thời gian đỉnh R co bóp tim
-      rPeakDetected = true;
-  }
-  lastEcgValueForPeak = val;
-  
-  return val;
+  int rawVal = analogRead(ECG_PIN);
+
+    // Thực hiện lọc tín hiệu thời gian thực
+    float filteredVal = applyBandpassFilter((float)rawVal);
+
+    if (filteredVal > ECG_R_THRESHOLD && lastFilteredEcg <= ECG_R_THRESHOLD) {
+        lastEcgRPeakMs = millis();
+        rPeakDetected = true;
+    }
+    lastFilteredEcg = filteredVal;
+
+    return (int)filteredVal;
 }
 
 // =======================
@@ -194,8 +224,8 @@ void sendTelemetry(){
   doc["diastolic_bp"] = diastolicBP;
   doc["body_temp"] = bodyTemp;
   doc["ecg_value"] = latestEcgValue;
-  doc["signal_quality"] = 0.9; // tạm hardcode
-  doc["battery_level"] = 100;  // tạm hardcode
+  doc["signal_quality"] = 0.9;
+  doc["battery_level"] = 100;
 
   serializeJson(doc, Serial);
   Serial.println(); // mỗi message 1 dòng
@@ -204,7 +234,7 @@ void sendTelemetry(){
 // =======================
 // Gửi ECG packet qua Serial
 // =======================
-void sendECGPacket() 
+void sendECGPacket()
 {
   StaticJsonDocument<2048> doc;
 
@@ -297,11 +327,11 @@ void setup()
 }
 
 void loop()
-{ 
+{
     // Lấy mẫu ECG bằng Micros() - Hoàn toàn không gây nghẽn dữ liệu
     if (micros() - lastEcgSampleUs >= ECG_SAMPLE_DELAY_US) {
         lastEcgSampleUs = micros();
-        
+
         latestEcgValue = readECGSample();
         ecgBuffer[ecgSampleCount] = latestEcgValue;
         ecgSampleCount++;
@@ -325,7 +355,7 @@ void loop()
         //DS18B20
         bodyTemp = tempSensor.getTempCByIndex(0);
         tempSensor.requestTemperatures();
-        
+
 
         lastSensorReadMs = millis();
 
