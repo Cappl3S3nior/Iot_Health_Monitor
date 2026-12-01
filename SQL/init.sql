@@ -1,3 +1,4 @@
+
 CREATE TABLE IF NOT EXISTS devices (
     id SERIAL PRIMARY KEY,
     device_code VARCHAR(50) UNIQUE NOT NULL,
@@ -53,3 +54,7 @@ CREATE TABLE IF NOT EXISTS predictions (
     risk_label VARCHAR(50),
     meta JSONB
 );
+
+SELECT * FROM sensor_readings;
+SELECT * FROM alerts;
+SELECT * FROM ecg_packets;
