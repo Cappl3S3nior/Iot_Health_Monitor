@@ -1,3 +1,6 @@
+
+from collections import Counter
+
 import wfdb
 import matplotlib.pyplot as plt
 from pathlib import Path
@@ -10,6 +13,11 @@ record = wfdb.read_record(record_path)
 
 # Đọc annotation
 annotation = wfdb.read_annotations(str(record_path), annotator="atr")
+
+annotation_counts = Counter(annotation.symbol)
+print("Total annotations:", len(annotation.symbol))
+for symbol, count in annotation_counts.most_common():
+    print(f"  {symbol}: {count}")
 
 print("Sampling rate:", record.fs)
 print("Channels:", record.n_sig)

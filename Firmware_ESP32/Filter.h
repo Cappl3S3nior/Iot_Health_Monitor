@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdint.h>
 
 void filterReset();
 float medianFilter(float newVal, float buf[3], uint8_t &count);

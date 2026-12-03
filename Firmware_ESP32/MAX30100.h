@@ -1,5 +1,6 @@
 #include <Wire.h>
 #include <math.h>
+#include <stdint.h>
 
 /* =========================
  * MAX30100 I2C
