@@ -1,4 +1,7 @@
 
+
+
+
 CREATE TABLE IF NOT EXISTS devices (
     id SERIAL PRIMARY KEY,
     device_code VARCHAR(50) UNIQUE NOT NULL,
