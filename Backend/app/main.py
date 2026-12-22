@@ -66,7 +66,7 @@ async def websocket_live(websocket: WebSocket):
 
     try:
         while True:
-            await asyncio.sleep(1)
+            await websocket.receive_text()
     except WebSocketDisconnect:
         print("WS DISCONNECTED:", websocket.client)
         manager.disconnect(websocket)
