@@ -2,7 +2,7 @@
 
 float medBuffer[3] = {0, 0, 0}; // Mảng 3 phần tử cho lọc trung vị
 uint8_t medIndex   = 0;
-uint8_t sampleCount = 0;        // Đếm số mẫu đã nhận (tối đa 3)
+static uint8_t sampleCount = 0; // Giới hạn trong file này để tránh trùng tên với MAX30100.
 float smoothValue  = 0.0;       // Giá trị sau lọc trung bình trượt
 float alpha        = 0.3;       // Trọng số mẫu mới (0.3 = mượt chuẩn)
 float median;
@@ -35,7 +35,8 @@ float medianFilter(float newVal, float buf[3], uint8_t &count)
     return c;
 }
 
-float movingAverageFilter(float newVal, float &prevAvg, float alpha = 0.3) 
+// Giá trị mặc định alpha = 0.3 đã khai báo trong Filter.h.
+float movingAverageFilter(float newVal, float &prevAvg, float alpha)
 {
     if (prevAvg == 0.0) {
         prevAvg = newVal; // Nhịp đầu tiên gán thẳng để không phải bò từ 0 lên
