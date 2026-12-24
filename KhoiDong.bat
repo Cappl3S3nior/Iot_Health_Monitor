@@ -31,6 +31,7 @@ exit /b 1
 """
 
 import asyncio
+import base64
 import getpass
 import os
 import shutil
@@ -91,6 +92,64 @@ def ensure_service(host, port, name):
     sys.exit(f"Khong ket noi duoc {name} tai {host}:{port}. Kiem tra Services va Backend\\.env.")
 
 
+def listening_processes(port):
+    output = subprocess.check_output(["netstat.exe", "-ano"], text=True, errors="replace")
+    return {
+        int(fields[4])
+        for line in output.splitlines()
+        if len(fields := line.split()) == 5
+        and fields[0] == "TCP"
+        and fields[1].endswith(f":{port}")
+        and fields[3] == "LISTENING"
+        and fields[4].isdigit()
+    }
+
+
+def release_mqtt_port(port):
+    owners = listening_processes(port)
+    if not owners:
+        return
+    if owners & {0, 4, os.getpid()}:
+        sys.exit(f"Cong TCP {port} dang do tien trinh he thong hoac KhoiDong giu.")
+
+    for pid in sorted(owners):
+        if pid in listening_processes(port):
+            print(f"Dang dung PID {pid} dang lang nghe TCP {port}...")
+            subprocess.run(["taskkill.exe", "/F", "/PID", str(pid)], capture_output=True)
+
+    remaining = owners & listening_processes(port)
+    if remaining:
+        print(f"Chon Yes trong hop thoai UAC de giai phong TCP {port}.")
+        pids = ",".join(str(pid) for pid in sorted(remaining))
+        # Recheck port ownership after elevation in case a PID has exited.
+        command = (
+            "$ErrorActionPreference = 'Stop'\n"
+            f"$owners = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq {port} "
+            "| Select-Object -ExpandProperty OwningProcess -Unique)\n"
+            f"foreach ($owner in @({pids})) {{\n"
+            "    if ($owners -contains $owner) { Stop-Process -Id $owner -Force }\n"
+            "}\n"
+        )
+        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+        elevate = (
+            "$ErrorActionPreference = 'Stop'; "
+            "$powershell = Join-Path $PSHOME 'powershell.exe'; "
+            "$process = Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden "
+            "-Wait -PassThru "
+            f"-ArgumentList '-NoProfile -NonInteractive -EncodedCommand {encoded}'; "
+            "exit $process.ExitCode"
+        )
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", elevate])
+
+    for _ in range(20):
+        remaining = listening_processes(port)
+        if not remaining:
+            return
+        time.sleep(0.25)
+    pids = ", ".join(str(pid) for pid in sorted(remaining))
+    sys.exit(f"Khong giai phong duoc TCP {port}. PID dang lang nghe: {pids}.")
+
+
 @asynccontextmanager
 async def run_mosquitto():
     config = Path("my_mosquitto.conf").resolve()
@@ -105,6 +164,8 @@ async def run_mosquitto():
         executable = str(installed)
 
     host, port = settings.MQTT_BROKER, settings.MQTT_PORT
+    if not CHECK and port == 1883:
+        await asyncio.to_thread(release_mqtt_port, port)
     if available(host, port):
         sys.exit(f"Dia chi MQTT {host}:{port} dang duoc su dung. "
                  "Dung broker cu hoac ung dung dang giu cong roi chay lai KhoiDong.bat.")
