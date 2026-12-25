@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter
 
 from app.schemas.control import TestECGPayload, TestTelemetryPayload
+from app.services.ecg_units import ecg_sample_fields, ecg_value_fields
 from app.websocket_manager import manager
 
 router = APIRouter(prefix="/control", tags=["control"])
@@ -20,7 +21,7 @@ async def push_test_telemetry(payload: TestTelemetryPayload):
             "systolic_bp": payload.systolic_bp,
             "diastolic_bp": payload.diastolic_bp,
             "body_temp": payload.body_temp,
-            "ecg_value": payload.ecg_value,
+            **ecg_value_fields(payload.ecg_value),
             "signal_quality": payload.signal_quality,
             "battery_level": payload.battery_level,
         },
@@ -38,7 +39,7 @@ async def push_test_ecg(payload: TestECGPayload):
         "data": {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "sampling_rate": payload.sampling_rate,
-            "samples": payload.samples,
+            **ecg_sample_fields(payload.samples),
         },
     }
 

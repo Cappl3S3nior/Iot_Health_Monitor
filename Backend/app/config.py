@@ -1,3 +1,6 @@
+from typing import Annotated
+
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -18,6 +21,9 @@ class Settings(BaseSettings):
     MQTT_PASSWORD: str = ""
     MQTT_TOPIC_TELEMETRY: str = "healthcare/+/telemetry"
     MQTT_TOPIC_ECG: str = "healthcare/+/ecg"
+
+    # Electrode-input mV per filtered ADC count, measured for the device.
+    ECG_MV_PER_COUNT: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
 
     class Config:
         env_file = ".env"

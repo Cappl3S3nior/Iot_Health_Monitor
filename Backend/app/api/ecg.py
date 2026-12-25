@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models.device import Device
 from app.models.ecg_packet import ECGPacket
+from app.services.ecg_units import ecg_sample_fields
 
 router = APIRouter(prefix="/ecg", tags=["ecg"])
 
@@ -20,4 +22,6 @@ def get_latest_ecg(device_code: str, db: Session = Depends(get_db)):
         .order_by(ECGPacket.ts.desc())
         .first()
     )
-    return row
+    if row is None:
+        return None
+    return {**jsonable_encoder(row), **ecg_sample_fields(row.samples)}

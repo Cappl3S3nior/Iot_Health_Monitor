@@ -4,8 +4,9 @@ const WS_URL = "ws://localhost:8000/ws/live";
 let dashboardMode = "auto"; // auto | manual
 let streamPaused = false;
 let ws = null;
+let ecgStream = null;
 
-const MAX_ECG_POINTS = 500;
+const ECG_WINDOW_SECONDS = 10;
 const MAX_VITAL_POINTS = 50;
 const MAX_TABLE_ROWS = 20;
 const MAX_LOG_ROWS = 30;
@@ -91,6 +92,7 @@ function toggleMode() {
 
 function toggleStream() {
   streamPaused = !streamPaused;
+  if (!streamPaused) ecgStream = null;
   el.streamBtn.textContent = streamPaused ? "RESUME" : "PAUSE";
   el.streamBtn.className = streamPaused ? "stream-btn paused" : "stream-btn";
   addLog(streamPaused ? "Realtime stream paused" : "Realtime stream resumed");
@@ -116,7 +118,7 @@ function updateMetricCards(t) {
   el.spo2Value.textContent = t.spo2 != null ? Math.round(t.spo2) : "--";
   el.tempValue.textContent = formatNumber(t.body_temp, 1);
   el.bpValue.textContent = `${t.systolic_bp ?? "--"} / ${t.diastolic_bp ?? "--"}`;
-  el.ecgValue.textContent = t.ecg_value ?? "--";
+  el.ecgValue.textContent = formatNumber(t.ecg_value_mv, 3);
   el.batteryValue.textContent = t.battery_level ?? "--";
 
   // HR
@@ -258,7 +260,7 @@ function renderTelemetryTable() {
       <td>${t.spo2 ?? "-"}</td>
       <td>${t.body_temp ?? "-"}</td>
       <td>${t.systolic_bp ?? "-"}/${t.diastolic_bp ?? "-"}</td>
-      <td>${t.ecg_value ?? "-"}</td>
+      <td>${formatNumber(t.ecg_value_mv, 3)}</td>
       <td>${t.signal_quality ?? "-"}</td>
       <td>${t.battery_level ?? "-"}</td>
     `;
@@ -276,7 +278,7 @@ function handleTelemetry(data) {
     body_temp: data.body_temp,
     systolic_bp: data.systolic_bp,
     diastolic_bp: data.diastolic_bp,
-    ecg_value: data.ecg_value,
+    ecg_value_mv: data.ecg_value_mv,
     signal_quality: data.signal_quality,
     battery_level: data.battery_level,
   };
@@ -293,18 +295,27 @@ function handleTelemetry(data) {
   );
 }
 
-function handleECG(data) {
+function handleECG(deviceCode, data) {
   if (streamPaused) return;
-  if (!data.samples || !Array.isArray(data.samples)) return;
+  const { samples_mv: samples, sampling_rate: sampleRate, ecg_mv_estimated: estimated } = data;
+  if (!Array.isArray(samples) || samples.length === 0) return;
+  if (!Number.isInteger(sampleRate) || sampleRate <= 0) return;
 
-  data.samples.forEach((v) => ecgSeries.push(v));
-  while (ecgSeries.length > MAX_ECG_POINTS) ecgSeries.shift();
+  if (ecgStream?.deviceCode !== deviceCode || ecgStream?.sampleRate !== sampleRate ||
+      ecgStream?.estimated !== estimated) {
+    ecgSeries.length = 0;
+    ecgStream = { deviceCode, sampleRate, estimated };
+  }
 
-  ecgChart.data.labels = ecgSeries.map((_, i) => i + 1);
-  ecgChart.data.datasets[0].data = ecgSeries;
+  for (const sample of samples) ecgSeries.push(sample);
+  const windowSamples = ECG_WINDOW_SECONDS * sampleRate;
+  if (ecgSeries.length > windowSamples) ecgSeries.splice(0, ecgSeries.length - windowSamples);
+
+  ecgChart.data.datasets[0].data = ecgSeries.map((y, i) => ({ x: i / sampleRate, y }));
+  ecgChart.options.scales.y.title.text = estimated ? "Amplitude (mV, estimated)" : "Amplitude (mV)";
   ecgChart.update("none");
 
-  addLog(`ECG packet received (${data.samples.length} samples)`);
+  addLog(`ECG packet received (${samples.length} samples)`);
 }
 
 function connectWebSocket() {
@@ -322,7 +333,7 @@ function connectWebSocket() {
       if (msg.type === "telemetry") {
         handleTelemetry(msg.data);
       } else if (msg.type === "ecg") {
-        handleECG(msg.data);
+        handleECG(msg.device_code, msg.data);
       } else if (msg.type === "alert") {
         addLog("Alert event received from backend");
       }
@@ -333,6 +344,7 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
+    ecgStream = null;
     setWsStatus(false);
     addLog("WebSocket disconnected. Reconnecting in 2s...");
     setTimeout(connectWebSocket, 2000);
@@ -350,10 +362,9 @@ const ecgCtx = document.getElementById("ecgChart").getContext("2d");
 const ecgChart = new Chart(ecgCtx, {
   type: "line",
   data: {
-    labels: [],
     datasets: [
       {
-        label: "ECG",
+        label: "ECG (mV)",
         data: [],
         borderColor: "#22c55e",
         backgroundColor: "rgba(34,197,94,0.15)",
@@ -367,19 +378,33 @@ const ecgChart = new Chart(ecgCtx, {
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
+    interaction: { mode: "nearest", axis: "x", intersect: false },
     scales: {
       x: {
-        ticks: { color: "#94a3b8" },
+        ticks: { color: "#94a3b8", callback: (value) => value + " s" },
         grid: { color: "#1f2937" },
+        type: "linear",
+        min: 0,
+        max: ECG_WINDOW_SECONDS,
+        title: { display: true, text: "Time (s)", color: "#94a3b8" },
       },
       y: {
-        ticks: { color: "#94a3b8" },
-        grid: { color: "#1f2937" },
+        ticks: { color: "#94a3b8", callback: (value) => value + " mV" },
+        grid: { color: ({ tick }) => tick?.value === 0 ? "#64748b" : "#1f2937" },
+        suggestedMin: -2,
+        suggestedMax: 2,
+        title: { display: true, text: "Amplitude (mV)", color: "#94a3b8" },
       },
     },
     plugins: {
       legend: {
         labels: { color: "#e5e7eb" },
+      },
+      tooltip: {
+        callbacks: {
+          title: ([point]) => point ? formatNumber(point.parsed.x, 3) + " s" : "",
+          label: ({ parsed }) => formatNumber(parsed.y, 3) + " mV",
+        },
       },
     },
   },
@@ -462,7 +487,7 @@ function appendVitalsPoint(t) {
 
 function clearCharts() {
   ecgSeries.length = 0;
-  ecgChart.data.labels = [];
+  ecgStream = null;
   ecgChart.data.datasets[0].data = [];
   ecgChart.update();
 
@@ -507,7 +532,7 @@ function buildFakeNormalTelemetry() {
     systolic_bp: 118,
     diastolic_bp: 76,
     body_temp: 36.8,
-    ecg_value: 2048,
+    ecg_value: 0,
     signal_quality: 0.95,
     battery_level: 87,
   };
@@ -521,7 +546,7 @@ function buildFakeAbnormalTelemetry() {
     systolic_bp: 155,
     diastolic_bp: 98,
     body_temp: 38.9,
-    ecg_value: 2250,
+    ecg_value: 202,
     signal_quality: 0.6,
     battery_level: 42,
   };
@@ -530,8 +555,7 @@ function buildFakeAbnormalTelemetry() {
 function buildFakeECG() {
   const samples = [];
   for (let i = 0; i < 120; i++) {
-    const v =
-      2048 + Math.round(200 * Math.sin(i * 0.25) + 80 * Math.sin(i * 0.05));
+    const v = Math.round(200 * Math.sin(i * 0.25) + 80 * Math.sin(i * 0.05));
     samples.push(v);
   }
   return {

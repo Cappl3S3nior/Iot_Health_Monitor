@@ -10,6 +10,7 @@ from app.schemas.reading import ECGPayload, TelemetryPayload
 from app.services.alert_service import check_and_create_alerts
 from app.services.device_service import get_or_create_device
 from app.services.ecg_service import save_ecg_packet
+from app.services.ecg_units import ecg_sample_fields, ecg_value_fields
 from app.services.reading_service import save_telemetry
 from app.websocket_manager import manager
 
@@ -57,7 +58,7 @@ def on_message(client, userdata, msg):
                     "systolic_bp": row.systolic_bp,
                     "diastolic_bp": row.diastolic_bp,
                     "body_temp": row.body_temp,
-                    "ecg_value": row.ecg_value,
+                    **ecg_value_fields(row.ecg_value),
                     "signal_quality": row.signal_quality,
                     "battery_level": row.battery_level,
                 },
@@ -81,7 +82,7 @@ def on_message(client, userdata, msg):
                 "data": {
                     "timestamp": str(row.ts),
                     "sampling_rate": row.sampling_rate,
-                    "samples": row.samples,
+                    **ecg_sample_fields(row.samples),
                 },
             }
             if loop_ref:
