@@ -4,7 +4,9 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>IoT Health Monitor Dashboard</title>
-        <link rel="stylesheet" href="style.css" />
+        <!-- <link rel="stylesheet" href="style.css" /> -->
+        <link rel="stylesheet" href="style.css?v=ecg-chart-size" />
+        <link rel="stylesheet" href="windows.css" />
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     </head>
     <body>
@@ -75,10 +77,65 @@
                 </div>
             </section>
 
+            <section class="card ecg-review" aria-labelledby="windowTitle">
+                <div class="window-head">
+                    <div>
+                        <div class="window-kicker">ECG · 250 HZ / 2,500 SAMPLES</div>
+                        <h2 id="windowTitle">10-second predictions</h2>
+                    </div>
+                    <div class="window-tools">
+                        <span id="windowDevice"></span>
+                        <select aria-label="Filter by source" id="windowSource">
+                            <option value="">All sources</option>
+                            <option value="live">Live only</option>
+                            <option value="replay">Replay only</option>
+                        </select>
+                        <select aria-label="Filter by prediction" id="windowClass">
+                            <option value="">All classes</option>
+                            <option>Normal</option><option>AFib</option><option>Premature</option>
+                        </select>
+                        <button id="followLatest" type="button">Latest</button>
+                    </div>
+                </div>
+                <div class="window-content">
+                    <div class="window-detail">
+                        <p id="liveEcgStatus" class="ecg-status" role="status"></p>
+                        <div class="window-info">
+                            <strong id="windowLabel" aria-live="polite">Waiting for ECG</strong>
+                            <span id="windowTime"></span>
+                        </div>
+                        <div id="windowSourceNote"></div>
+                        <label class="ecg-scale">Scale
+                            <select id="predictionScale">
+                                <option value="auto">Auto zoom</option>
+                                <option value="full">Full amplitude</option>
+                            </select>
+                        </label>
+                        <canvas id="windowTrace" aria-label="ECG from the selected prediction, time in seconds"></canvas>
+                        <div class="window-stats" id="windowStats"></div>
+                        <div class="window-meta" id="windowId"></div>
+                    </div>
+                    <div>
+                        <div class="window-list-title" id="windowCount">Recent windows</div>
+                        <div id="windowList" aria-label="Prediction history"></div>
+                    </div>
+                </div>
+                <div class="window-foot">Experimental model · AFib and ectopic scores are independent. Replay is recorded data. Not for diagnosis.</div>
+            </section>
             <section class="main-grid">
                 <div class="card chart-card">
                     <div class="section-title">Realtime ECG</div>
-                    <canvas id="ecgChart"></canvas>
+                    <label class="ecg-scale">Scale
+                        <select id="realtimeScale">
+                            <option value="auto">Auto zoom</option>
+                            <option value="full">Full amplitude</option>
+                        </select>
+                    </label>
+                    <!-- <span id="realtimeScaleNote" class="ecg-status"></span> -->
+                    <span id="realtimeScaleNote" class="ecg-status">Waiting for a live ECG packet</span>
+                    <div class="chart-frame">
+                        <canvas id="ecgChart"></canvas>
+                    </div>
                 </div>
 
                 <div class="card alert-card">
@@ -93,7 +150,9 @@
             <section class="chart-grid">
                 <div class="card chart-card">
                     <div class="section-title">Vitals Trend</div>
-                    <canvas id="vitalsChart"></canvas>
+                    <div class="chart-frame">
+                        <canvas id="vitalsChart"></canvas>
+                    </div>
                 </div>
             </section>
 
@@ -139,6 +198,8 @@
             </section>
         </div>
 
-        <script src="app.js"></script>
+        <script src="windows.js"></script>
+        <!-- <script src="app.js"></script> -->
+        <script src="app.js?v=ecg-chart-size"></script>
     </body>
 </html>

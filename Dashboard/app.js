@@ -92,6 +92,7 @@ function toggleMode() {
 
 function toggleStream() {
   streamPaused = !streamPaused;
+  if (!streamPaused) windowReview.reload(API_BASE);
   if (!streamPaused) ecgStream = null;
   el.streamBtn.textContent = streamPaused ? "RESUME" : "PAUSE";
   el.streamBtn.className = streamPaused ? "stream-btn paused" : "stream-btn";
@@ -296,10 +297,13 @@ function handleTelemetry(data) {
 }
 
 function handleECG(deviceCode, data) {
+  // if (!ecgChart) return;
   if (streamPaused) return;
   const { samples_mv: samples, sampling_rate: sampleRate, ecg_mv_estimated: estimated } = data;
   if (!Array.isArray(samples) || samples.length === 0) return;
   if (!Number.isInteger(sampleRate) || sampleRate <= 0) return;
+  windowReview.noteLivePacket(deviceCode);
+  if (!ecgChart) return;
 
   if (ecgStream?.deviceCode !== deviceCode || ecgStream?.sampleRate !== sampleRate ||
       ecgStream?.estimated !== estimated) {
@@ -313,15 +317,28 @@ function handleECG(deviceCode, data) {
 
   ecgChart.data.datasets[0].data = ecgSeries.map((y, i) => ({ x: i / sampleRate, y }));
   ecgChart.options.scales.y.title.text = estimated ? "Amplitude (mV, estimated)" : "Amplitude (mV)";
+  applyRealtimeScale();
   ecgChart.update("none");
 
   addLog(`ECG packet received (${samples.length} samples)`);
+}
+
+function applyRealtimeScale() {
+  const full = document.getElementById("realtimeScale").value === "full";
+  const { min, max, clipped } = ecgDisplayRange(ecgSeries, full, 0.02);
+  ecgChart.options.scales.y.min = min;
+  ecgChart.options.scales.y.max = max;
+  document.getElementById("realtimeScaleNote").textContent =
+    // clipped ? "Peaks clipped in view" : "";
+    ecgSeries.length === 0 ? "Waiting for a live ECG packet" :
+      clipped ? "Peaks clipped in view" : "";
 }
 
 function connectWebSocket() {
   ws = new WebSocket(WS_URL);
 
   ws.onopen = () => {
+    windowReview.reload(API_BASE);
     setWsStatus(true);
     addLog("WebSocket connected");
   };
@@ -329,6 +346,7 @@ function connectWebSocket() {
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
+      if (msg.type === "prediction" && !streamPaused) windowReview.ingest(msg.data);
 
       if (msg.type === "telemetry") {
         handleTelemetry(msg.data);
@@ -359,7 +377,8 @@ function connectWebSocket() {
 // Chart: ECG
 // =========================
 const ecgCtx = document.getElementById("ecgChart").getContext("2d");
-const ecgChart = new Chart(ecgCtx, {
+// const ecgChart = new Chart(ecgCtx, {
+const ecgChart = typeof Chart === "undefined" ? null : new Chart(ecgCtx, {
   type: "line",
   data: {
     datasets: [
@@ -391,8 +410,10 @@ const ecgChart = new Chart(ecgCtx, {
       y: {
         ticks: { color: "#94a3b8", callback: (value) => value + " mV" },
         grid: { color: ({ tick }) => tick?.value === 0 ? "#64748b" : "#1f2937" },
-        suggestedMin: -2,
-        suggestedMax: 2,
+        // suggestedMin: -2,
+        // suggestedMax: 2,
+        min: -0.01,
+        max: 0.01,
         title: { display: true, text: "Amplitude (mV)", color: "#94a3b8" },
       },
     },
@@ -414,7 +435,8 @@ const ecgChart = new Chart(ecgCtx, {
 // Chart: Vitals
 // =========================
 const vitalsCtx = document.getElementById("vitalsChart").getContext("2d");
-const vitalsChart = new Chart(vitalsCtx, {
+// const vitalsChart = new Chart(vitalsCtx, {
+const vitalsChart = typeof Chart === "undefined" ? null : new Chart(vitalsCtx, {
   type: "line",
   data: {
     labels: [],
@@ -468,6 +490,7 @@ const vitalsChart = new Chart(vitalsCtx, {
 });
 
 function appendVitalsPoint(t) {
+  if (!vitalsChart) return;
   const label = t.timestamp
     ? new Date(t.timestamp).toLocaleTimeString([], { hour12: false })
     : new Date().toLocaleTimeString();
@@ -486,9 +509,11 @@ function appendVitalsPoint(t) {
 }
 
 function clearCharts() {
+  if (!ecgChart || !vitalsChart) return;
   ecgSeries.length = 0;
   ecgStream = null;
   ecgChart.data.datasets[0].data = [];
+  applyRealtimeScale();
   ecgChart.update();
 
   vitalsChart.data.labels = [];
@@ -621,10 +646,16 @@ el.btnFakeAbnormal.addEventListener("click", sendFakeAbnormal);
 el.btnFakeECG.addEventListener("click", sendFakeECG);
 el.btnClearCharts.addEventListener("click", clearCharts);
 el.btnReloadAlerts.addEventListener("click", loadAlerts);
+document.getElementById("realtimeScale").onchange = () => {
+  if (!ecgChart) return;
+  applyRealtimeScale();
+  ecgChart.update("none");
+};
 
 // init
 renderAlerts();
 renderLogs();
 setMode("auto");
 setWsStatus(false);
+windowReview.reload(API_BASE);
 connectWebSocket();

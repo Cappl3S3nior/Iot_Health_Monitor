@@ -120,6 +120,13 @@ body {
 
 .chart-card {
     min-height: 360px;
+    min-width: 0;
+}
+
+.chart-frame {
+    position: relative;
+    width: 100%;
+    height: clamp(220px, 38vh, 320px);
 }
 
 .alert-card {
