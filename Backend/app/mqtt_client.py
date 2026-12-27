@@ -10,6 +10,7 @@ from app.schemas.reading import ECGPayload, TelemetryPayload
 from app.services.alert_service import check_and_create_alerts
 from app.services.device_service import get_or_create_device
 from app.services.ecg_service import save_ecg_packet
+from app.services.window_service import save_window
 from app.services.ecg_units import ecg_sample_fields, ecg_value_fields
 from app.services.reading_service import save_telemetry
 from app.websocket_manager import manager
@@ -26,14 +27,18 @@ def on_connect(client, userdata, flags, rc):
     print("Connected to MQTT broker with result code:", rc)
     client.subscribe(settings.MQTT_TOPIC_TELEMETRY)
     client.subscribe(settings.MQTT_TOPIC_ECG)
+    client.subscribe("healthcare/+/prediction", qos=1)
 
 
 def on_message(client, userdata, msg):
     topic = msg.topic
-    payload_str = msg.payload.decode("utf-8")
-    print("MQTT message received:", topic, payload_str)
+    # payload_str = msg.payload.decode("utf-8")
+    # print("MQTT message received:", topic, payload_str)
+    if topic.endswith("/prediction") and len(msg.payload) > 16000:
+        return
 
     try:
+        payload_str = msg.payload.decode("utf-8")
         data = json.loads(payload_str)
     except Exception as e:
         print("Invalid JSON:", e)
@@ -41,6 +46,11 @@ def on_message(client, userdata, msg):
 
     db = SessionLocal()
     try:
+        if topic.endswith("/prediction"):
+            event = save_window(db, topic, data)
+            if event and loop_ref:
+                asyncio.run_coroutine_threadsafe(manager.broadcast_json(event), loop_ref)
+            return
         if topic.endswith("/telemetry"):
             payload = TelemetryPayload(**data)
             device = get_or_create_device(db, payload.device_code)
@@ -92,8 +102,12 @@ def on_message(client, userdata, msg):
                 )
 
     except Exception as e:
-        print("MQTT processing error:", e)
-        traceback.print_exc()
+        # print("MQTT processing error:", e)
+        # traceback.print_exc()
+        db.rollback()
+        print("MQTT processing error:", topic, type(e).__name__)
+        if not topic.endswith("/prediction"):
+            traceback.print_exc()
     finally:
         db.close()
 
