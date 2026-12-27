@@ -127,6 +127,36 @@ bool ECG_Begin(uint8_t adcPin, uint8_t loPlusPin, uint8_t loMinusPin)
     return true;
 }
 
+static void readSample(ECGSample *sample, uint32_t nowUs, bool missedSample)
+{
+    sample->timestampUs = nowUs;
+    sample->missedSample = missedSample;
+    sample->raw = analogRead(ecgAdcPin);
+    updateLeads(sample, missedSample);
+    if (sample->leadsOff) {
+        // Vẫn giữ raw cho chẩn đoán. Khi gắn lại, lấy mốc DC mới và xóa
+        // trạng thái cũ của cả ba bộ lọc trước khi xử lý mẫu đầu tiên.
+        firstSample = true;
+        sample->filtered = 0.0f;
+        // return true; // Previously returned directly from ECG_Read().
+        return;
+    }
+
+    if (firstSample || missedSample) {
+        // Lấy mẫu hiện tại làm mốc DC để giảm quá độ sau khi khởi động hoặc lỡ lịch.
+        adcOffset = sample->raw;
+        highPass.z1 = highPass.z2 = 0.0;
+        lowPass.z1 = lowPass.z2 = 0.0;
+        notch.z1 = notch.z2 = 0.0;
+        firstSample = false;
+    }
+
+    // Thông cao 0,5 Hz → thông thấp 40 Hz → chặn điện lưới 50 Hz.
+    const double withoutDrift = filterSample(&highPass, sample->raw - adcOffset);
+    const double smoothed = filterSample(&lowPass, withoutDrift);
+    sample->filtered = (float)filterSample(&notch, smoothed);
+}
+
 bool ECG_Read(ECGSample *sample)
 {
     if (!started || sample == NULL) {
@@ -143,29 +173,22 @@ bool ECG_Read(ECGSample *sample)
     const bool missedSample = elapsedUs >= 2 * SAMPLE_PERIOD_US;
     // Giữ lịch cách nhau 4 ms. Nếu đã bỏ lỡ một mẫu, lấy lại mốc từ hiện tại.
     lastScheduledUs = missedSample ? nowUs : lastScheduledUs + SAMPLE_PERIOD_US;
-    sample->timestampUs = nowUs;
-    sample->raw = analogRead(ecgAdcPin);
-    updateLeads(sample, missedSample);
-    if (sample->leadsOff) {
-        // Vẫn giữ raw cho chẩn đoán. Khi gắn lại, lấy mốc DC mới và xóa
-        // trạng thái cũ của cả ba bộ lọc trước khi xử lý mẫu đầu tiên.
-        firstSample = true;
-        sample->filtered = 0.0f;
-        return true;
-    }
+    readSample(sample, nowUs, missedSample);
+    return true;
+}
 
-    if (firstSample || missedSample) {
-        // Lấy mẫu hiện tại làm mốc DC để giảm quá độ sau khi khởi động hoặc lỡ lịch.
-        adcOffset = sample->raw;
-        highPass.z1 = highPass.z2 = 0.0;
-        lowPass.z1 = lowPass.z2 = 0.0;
-        notch.z1 = notch.z2 = 0.0;
-        firstSample = false;
+bool ECG_ReadTimed(ECGSample *sample, bool missedTick)
+{
+    static bool hasPreviousSample;
+    static uint32_t previousUs;
+    if (!started || sample == NULL) {
+        return false;
     }
-
-    // Thông cao 0,5 Hz → thông thấp 40 Hz → chặn điện lưới 50 Hz.
-    const double withoutDrift = filterSample(&highPass, sample->raw - adcOffset);
-    const double smoothed = filterSample(&lowPass, withoutDrift);
-    sample->filtered = (float)filterSample(&notch, smoothed);
+    const uint32_t nowUs = micros();
+    const bool missedSample = missedTick ||
+        (hasPreviousSample && nowUs - previousUs >= 2 * SAMPLE_PERIOD_US);
+    previousUs = nowUs;
+    hasPreviousSample = true;
+    readSample(sample, nowUs, missedSample);
     return true;
 }

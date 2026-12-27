@@ -1,0 +1,351 @@
+#include "WindowModel.h"
+#include "WindowWeights.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define N ECG_WINDOW
+#define K 50
+#define PAD 15
+#define Q 31
+static float z[N];
+static double filtered[N+2*PAD], energy[N];
+static union {
+    float sorted[N];
+    double qrs[K][Q];
+} work;
+static int peaks[K];
+
+static double clip(double v, double lo, double hi) { return v<lo?lo:v>hi?hi:v; }
+static int compare(const void *a, const void *b) {
+    double x=*(const double *)a, y=*(const double *)b;
+    return (x>y)-(x<y);
+}
+static int compare_float(const void *a, const void *b) {
+    float x=*(const float *)a, y=*(const float *)b;
+    return (x>y)-(x<y);
+}
+static double avg(const double *x,int n) {
+    double s=0;
+    for(int i=0;i<n;i++) s+=x[i];
+    return n?s/n:0;
+}
+static double sd(const double *x,int n) {
+    double m=avg(x,n),v=0;
+    for(int i=0;i<n;i++) v+=(x[i]-m)*(x[i]-m);
+    return n?sqrt(v/n):0;
+}
+static double median(const double *x,int n) {
+    double v[K+1];
+    if(!n) return 0;
+    memcpy(v,x,n*sizeof(double));
+    qsort(v,n,sizeof(double),compare);
+    return (v[n/2]+v[(n-1)/2])*.5;
+}
+static double mad(const double *x,int n) {
+    double v[K],m=median(x,n);
+    for(int i=0;i<n;i++) v[i]=fabs(x[i]-m);
+    return median(v,n);
+}
+static double maximum(const double *x,int n) {
+    double m=x[0];
+    for(int i=1;i<n;i++) if(x[i]>m) m=x[i];
+    return m;
+}
+static void top(float *f,const double *x,int n) {
+    double a=-INFINITY,b=-INFINITY;
+    for(int i=0;i<n;i++){
+        if(x[i]>=a){ b=a; a=x[i]; }
+        else if(x[i]>b) b=x[i];
+    }
+    f[0]=a; f[1]=b; f[2]=avg(x,n); f[3]=sd(x,n);
+}
+
+// Butterworth 6-30 Hz, fs 250, order 2. Match scipy SOS, odd extension,
+// initial state and reverse pass. This is local to the completed 10 s window.
+static void bandpass(int reverse) {
+    const double sos[2][7]={
+        {.06297370587483145,.1259474117496629,.06297370587483145,
+         -1.1795445414204402,.5099827327512428,.6993317119246296,-.32578889428561564},
+        {1,-2,1,-1.8115528060710313,.838125964066194,-.7623054177994628,.7623054177994625}
+    };
+    int len=N+2*PAD;
+    double first=filtered[reverse?len-1:0];
+    for(int section=0;section<2;section++){
+        const double *b=sos[section];
+        double s=b[5]*first,t=b[6]*first;
+        for(int i=0;i<len;i++){
+            int j=reverse?len-1-i:i;
+            double x=filtered[j],y=b[0]*x+s;
+            s=b[1]*x-b[3]*y+t; t=b[2]*x-b[4]*y;
+            filtered[j]=y;
+        }
+    }
+}
+static int reflect(int i) {return i<0?-1-i:i>=N?2*N-1-i:i;}
+
+// Resolve distance in descending height order before applying prominence.
+static int locate(int *dst,double height,double prominence) {
+    int chosen[K],n=0,total=0;
+    for(;;){
+        int best=-1;
+        for(int i=1;i<N-1;i++){
+            if(energy[i]<height || energy[i]<=energy[i-1] || energy[i]<energy[i+1]) continue;
+            if(best>=0 && energy[i]<energy[best]) continue;
+            int ok=1;
+            for(int j=0;j<n;j++) if(abs(i-chosen[j])<50){ok=0;break;}
+            if(ok) best=i;
+        }
+        if(best<0 || n>=K) break;
+        chosen[n++]=best;
+        double h=energy[best],left=h,right=h;
+        for(int j=best-1;j>=0 && energy[j]<=h;j--) left=fmin(left,energy[j]);
+        for(int j=best+1;j<N && energy[j]<=h;j++) right=fmin(right,energy[j]);
+        if(h-fmax(left,right)>=prominence){
+            int j=total++;
+            while(j>0 && dst[j-1]>best){dst[j]=dst[j-1];j--;}
+            dst[j]=best;
+        }
+    }
+    return total;
+}
+static int detect(const float *x) {
+    double m=0,v=0;
+    for(int i=0;i<N;i++){
+        if(!isfinite(x[i])) return 0;
+        m+=x[i];
+    }
+    m/=N;
+    for(int i=0;i<N;i++) v+=(x[i]-m)*(x[i]-m);
+    v=sqrt(v/N);
+    if(v<1e-8) return 0;
+    for(int i=0;i<N;i++) filtered[PAD+i]=z[i]=(float)((x[i]-m)/v);
+    for(int i=1;i<=PAD;i++){
+        filtered[PAD-i]=2*z[0]-z[i];
+        filtered[PAD+N-1+i]=2*z[N-1]-z[N-1-i];
+    }
+    bandpass(0); bandpass(1);
+    double sum=0;
+    for(int i=-10;i<10;i++){
+        double u=filtered[PAD+reflect(i)]; sum+=u*u;
+    }
+    for(int i=0;i<N;i++){
+        energy[i]=sum/20; work.sorted[i]=(float)energy[i];
+        double a=filtered[PAD+reflect(i-10)],b=filtered[PAD+reflect(i+10)];
+        sum+=b*b-a*a;
+    }
+    qsort(work.sorted,N,sizeof(float),compare_float);
+    double h=.96*work.sorted[2399]+.04*work.sorted[2400];
+    int n=locate(peaks,.19*h,.10*h);
+    if(n>=3){
+        double gaps[K];
+        for(int i=0;i<n-1;i++) gaps[i]=peaks[i+1]-peaks[i];
+        double mid=median(gaps,n-1),d=fmax(55,.4*mid);
+        if(maximum(gaps,n-1)>1.4*mid){
+            int weak[K],merged[K],nw=locate(weak,.05*h,.025*h),used=0;
+            for(int i=0;i<n;i++){
+                if(used>=K) return 0;
+                merged[used++]=peaks[i];
+                if(i==n-1 || gaps[i]<=1.4*mid) continue;
+                int pos=-1;
+                for(int j=0;j<nw;j++)
+                    if(weak[j]>=peaks[i]+d && weak[j]<=peaks[i+1]-d &&
+                       (pos<0 || energy[weak[j]]>energy[pos])) pos=weak[j];
+                if(pos>=0 && used<K) merged[used++]=pos;
+            }
+            memcpy(peaks,merged,used*sizeof(int)); n=used;
+        }
+    }
+    for(int i=0;i<n;i++){
+        int a=peaks[i],best=a>16?a-16:0;
+        for(int j=best+1;j<=a+16 && j<N;j++) if(fabs(z[j])>fabs(z[best])) best=j;
+        peaks[i]=best;
+    }
+    return n;
+}
+
+// r is in seconds, s is normalized by the median RR. Replacing adjacent
+// pairs only affects these derived statistics, never the source waveform.
+static void correction(float *f,const int *mask,int n,double m,
+                       const double *r,const double *s,const double *hit) {
+    double x[K],bg[K],diff[K],absdiff[K],left[K],right[K],mid[K],gap[K];
+    int last=-1,count=0,removed[K]={0},remaining=0,repeat=0;
+    double shape=0,ratio=0,error=0;
+    memcpy(x,r,n*sizeof(double));
+    for(int i=0;i<n-1;i++){
+        if(!mask[i] || (i && mask[i-1])) continue;
+        x[i]=x[i+1]=(r[i]+r[i+1])*.5;
+        removed[i]=removed[i+1]=1;
+        left[count]=s[i]; right[count]=s[i+1]; mid[count]=x[i]/m;
+        shape+=hit[i]; ratio+=1-s[i]/s[i+1]; error+=fabs(mid[count]-1);
+        if(count){gap[count-1]=i-last; repeat+=i-last==2;}
+        last=i; count++;
+    }
+    int jumps=0;
+    for(int i=0;i<n;i++){
+        if(!removed[i]) bg[remaining++]=r[i];
+        if(i){
+            diff[i-1]=(x[i]-x[i-1])/m;
+            absdiff[i-1]=fabs(diff[i-1]); jumps+=absdiff[i-1]>.1;
+        }
+    }
+    double orig=sd(r,n)/avg(r,n),cv=sd(x,n)/avg(x,n);
+    f[0]=cv; f[1]=orig-cv; f[2]=(orig-cv)/fmax(.02,orig);
+    f[3]=avg(absdiff,n-1); f[4]=sd(diff,n-1); f[5]=maximum(absdiff,n-1);
+    f[6]=mad(x,n)/m; f[7]=(double)jumps/(n-1); f[8]=(double)count/n;
+    f[9]=(double)remaining/n;
+    f[10]=sd(left,count); f[11]=sd(right,count);
+    f[12]=count?error/count:0; f[13]=sd(mid,count);
+    f[14]=count?shape/count:0; f[15]=count?ratio/count:0;
+    f[16]=count>1?(double)repeat/(count-1):0; f[17]=count>1?sd(gap,count-1):0;
+    f[18]=remaining>1?sd(bg,remaining)/avg(bg,remaining):0;
+    f[19]=remaining>=3; f[20]=count>=2;
+}
+static double dot(const double *x,const double *y) {
+    double v=0;
+    for(int j=0;j<Q;j++) v+=x[j]*y[j];
+    return v;
+}
+int ecg_features(const float *signal,float *f) {
+    int beats=detect(signal);
+    if(beats<4) return 0;
+    int n=beats-1,l=n-1,p=0;
+    double r[K],s[K],d[K],shorter[K],delta[K],step[K],neg[K],ab[K],two[K],skip[K],res[K];
+    for(int i=0;i<n;i++) r[i]=(float)((peaks[i+1]-peaks[i])/250.);
+    double m=fmax(.18,median(r,n)),dsum=0;
+    int slow=0,fast=0,c6=0,c12=0;
+    for(int i=0;i<n;i++){
+        s[i]=clip(r[i]/m,.2,3); delta[i]=s[i]-1;
+        d[i]=fabs(delta[i]); shorter[i]=fmax(0,-delta[i]); dsum+=d[i];
+        slow+=s[i]>1.2; fast+=s[i]<.8;
+    }
+    double power=0,irreg=0,minratio=100;
+    int big=0,alt=0,strong=0,pairs=0;
+    for(int i=0;i<n;i++){
+        for(int j=0;j<n;j++){
+            double distance=fabs(s[i]-s[j]);
+            c6+=distance<.06; c12+=distance<.12;
+        }
+        if(i>=l) continue;
+        step[i]=s[i+1]-s[i]; neg[i]=-step[i]; ab[i]=fabs(step[i]);
+        power+=step[i]*step[i]; big+=ab[i]>.1;
+        if(step[i]>step[p]) p=i;
+        two[i]=s[i]+s[i+1]; irreg+=fabs(two[i]-2);
+        minratio=fmin(minratio,s[i]/s[i+1]); pairs+=s[i]<.9 && s[i+1]>1.06;
+        if(i){
+            skip[i-1]=s[i+1]-s[i-1];
+            if(step[i]*step[i-1]<0){alt++; strong+=ab[i]>.1 && ab[i-1]>.1;}
+        }
+    }
+    int u=0;
+    for(int i=0;i<n;i++) if(i!=p && i!=p+1) res[u++]=s[i];
+    f[0]=m; f[1]=avg(s,n); f[2]=sd(s,n); f[3]=mad(s,n);
+    f[4]=sqrt(power/l); f[5]=avg(ab,l); f[6]=sd(skip,l-1);
+    for(int i=0;i<l-1;i++) skip[i]=fabs(skip[i]);
+    f[7]=avg(skip,l-1); f[8]=(double)big/l; f[9]=(double)fast/n; f[10]=(double)slow/n;
+    f[11]=(double)c6/(n*n); f[12]=(double)c12/(n*n); f[13]=median(ab,l);
+    f[14]=(double)alt/(l-1); f[15]=irreg/l; f[16]=maximum(d,n)/(dsum+.01);
+    top(f+17,step,l); top(f+21,neg,l); top(f+25,shorter,n); top(f+29,delta,n); top(f+33,d,n);
+    f[37]=s[p]; f[38]=s[p+1]; f[39]=s[p]/s[p+1]; f[40]=two[p]-2;
+    f[41]=minratio; f[42]=(double)pairs/l; f[43]=sd(res,u); f[44]=mad(res,u);
+    for(int i=0;i<u;i++) res[i]=fabs(res[i]-1);
+    f[45]=avg(res,u); f[46]=maximum(res,u);
+    f[47]=step[p]/(.03+median(ab,l)); f[48]=f[43]/(.01+sd(s,n));
+
+    // Median template of 31 samples centered on each detected R peak.
+    double (*q)[Q]=work.qrs,tm[Q],column[K],dist[K+1]={0};
+    for(int i=0;i<beats;i++){
+        for(int j=0;j<Q;j++) q[i][j]=z[(int)clip(peaks[i]+j-15,0,N-1)];
+        double mean=avg(q[i],Q);
+        for(int j=0;j<Q;j++) q[i][j]-=mean;
+        double norm=fmax(1e-6,sqrt(dot(q[i],q[i])));
+        for(int j=0;j<Q;j++) q[i][j]/=norm;
+    }
+    for(int j=0;j<Q;j++){
+        for(int i=0;i<beats;i++) column[i]=q[i][j];
+        tm[j]=median(column,beats);
+    }
+    double length=sqrt(dot(tm,tm));
+    int far=0,near=0;
+    for(int i=0;i<beats;i++){
+        dist[i]=fmax(0,1-dot(q[i],tm)/fmax(length,1e-6));
+        far+=dist[i]>.25; near+=dist[i]>.1;
+    }
+    top(f+49,dist,beats+1);
+    f[53]=(double)far/beats; f[54]=median(dist,beats);
+    f[55]=(double)near/beats; f[56]=fmin(1,length);
+    const double *hit=dist+1;
+    int shape[K],timing[K],pattern[K],shape_count=0,multi=0,rep=0,reg=0;
+    double jump=0,weighted=0,contrast=0,score=0;
+    for(int i=0;i<l;i++){
+        double ratio=s[i]/s[i+1];
+        int shortlong=ratio<.86;
+        shape[i]=shortlong && hit[i]>.25; shape_count+=shape[i];
+        timing[i]=shortlong && s[i]<.95 && s[i+1]>1.02;
+        jump=fmax(jump,hit[i]*step[i]); weighted=fmax(weighted,(1-ratio)*hit[i]);
+        double a=clip(dot(q[i],q[i+1]),-1,1),b=clip(dot(q[i+1],q[i+2]),-1,1);
+        double c=clip((clip(dot(q[i],q[i+2]),-1,1)-.5*(a+b))/2,0,1);
+        pattern[i]=shortlong && c>.18;
+        contrast+=c; multi+=c>.25; rep+=shortlong && c>.25;
+        score+=shortlong*c; reg+=shortlong && fabs(two[i]/2-1)<.12;
+    }
+    f[57]=hit[p]; f[58]=jump; f[59]=(double)shape_count/l; f[60]=weighted;
+    correction(f+61,shape,n,m,r,s,hit);
+    correction(f+82,timing,n,m,r,s,hit);
+    if(beats>=5){
+        float tmp[21];
+        correction(tmp,pattern,n,m,r,s,hit);
+        f[103]=sd(two,l)/avg(two,l); f[104]=f[103]/fmax(.02,sd(r,n)/avg(r,n));
+        f[105]=(double)strong/(l-1); f[106]=contrast/l; f[107]=(double)multi/l;
+        f[108]=(double)rep/l; f[109]=score/l; f[110]=(double)reg/l;
+        const int take[]={0,2,10,11,16,18,19,20};
+        for(int i=0;i<8;i++) f[111+i]=tmp[take[i]];
+    } else memset(f+103,0,16*sizeof(float));
+    return beats;
+}
+
+static const float *dense(const float *w,const float *x,int inputs,float *y,int outputs) {
+    const float *bias=w+inputs*outputs;
+    for(int i=0;i<outputs;i++){
+        float v=bias[i];
+        for(int j=0;j<inputs;j++) v+=*w++ * x[j];
+        y[i]=outputs>1?fmaxf(0,v):v;
+    }
+    return bias+outputs;
+}
+static float model(const float *w,const float *f,int n) {
+    float x[119],a[32],b[16],logit;
+    for(int i=0;i<n;i++) x[i]=clip((f[i]-w[i])/w[n+i],-5,5);
+    w=dense(w+2*n,x,n,a,32);
+    w=dense(w,a,32,b,16);
+    dense(w,b,16,&logit,1);
+    return 1.f/(1.f+expf(-logit));
+}
+int ecg_decide(ECGHistory *h,float af,float ect) {
+    int n=h->count,votes=0,label;
+    double sum=0;
+    for(int i=0;i<n;i++){
+        sum+=h->af[i]; votes+=h->af[i]<.5 && h->ect[i]>=.5;
+    }
+    double context=(sum+(5-n)*af)/5;
+    double smooth=af*(1-.15*n)+.15*sum;
+    if(af>=.5 && af<.95 && ect>=.75 && context<.35 && votes>=2) label=2;
+    else if(af>=.5 || (ect>=.5 && af>=.02 && smooth>=ect/(1.+ect))) label=1;
+    else label=ect>=.5?2:0;
+    if(n==5){
+        memmove(h->af,h->af+1,4*sizeof(float));
+        memmove(h->ect,h->ect+1,4*sizeof(float)); n--;
+    }
+    h->af[n]=af; h->ect[n]=ect; h->count=n+1;
+    return label;
+}
+int ecg_infer(const float *x,ECGHistory *history,ECGDecision *out) {
+    float features[119];
+    *out=(ECGDecision){.label=-1};
+    out->peaks=ecg_features(x,features);
+    if(!out->peaks){ history->count=0; return 0; }
+    out->af=model(ecg_weights,features,119);
+    out->ect=model(ecg_weights+4623,features,61);
+    out->label=ecg_decide(history,out->af,out->ect);
+    return 1;
+}

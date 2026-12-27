@@ -1,4 +1,6 @@
 #include "BackendWiFi.h"
+#include "WindowWeights.h"
+#include <mbedtls/base64.h>
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -123,7 +125,8 @@ bool BackendWiFi_Begin(const char *ssid, const char *password, const char *broke
         return false;
     }
     config.network.transport = pacedTransport;
-    config.outbox.limit = 4096; // Giới hạn RAM khi mạng chậm.
+    // config.outbox.limit = 4096; // Giới hạn RAM khi mạng chậm.
+    config.outbox.limit = 24576; // One lossless 10 s payload plus live traffic.
     client = esp_mqtt_client_init(&config);
     if (!client) {
         // MQTT giải phóng transport nếu đã nhận quyền quản lý trước khi khởi tạo lỗi.
@@ -284,7 +287,8 @@ void BackendWiFi_Loop(const Telemetry *values)
     const bool online = wifiConnected && __atomic_load_n(&mqttConnected, __ATOMIC_ACQUIRE)
                         && time(NULL) >= 1704067200;
     if (ready != online) {
-        ready = online;
+        // ready = online;
+        __atomic_store_n(&ready, online, __ATOMIC_RELEASE);
         ecgCount = 0;
         hasEcg = false;
         lastTelemetryMs = nowMs;
@@ -294,4 +298,29 @@ void BackendWiFi_Loop(const Telemetry *values)
         lastTelemetryMs = nowMs;
         sendTelemetry(values);
     }
+}
+
+// Called only by the AI worker. A QoS 1 frame contains the exact little-endian
+// float32 samples fed into the model, independent of the live 50-sample packets.
+bool BackendWiFi_SendWindow(uint32_t session, uint32_t seq, int64_t endMs,
+    const float *signal, const ECGDecision *r, unsigned durationUs, int fixture, bool matches)
+{
+    if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE) || endMs < 1704067200000LL) return false;
+    static char packet[14000];
+    static const char *labels[] = {"Normal", "AFib", "Premature"};
+    const int n = snprintf(packet, sizeof(packet),
+        "{\"device_code\":\"" DEVICE_CODE "\",\"window_id\":\"%08lx-%lu\","
+        "\"end_ms\":%lld,\"model\":\"%s\",\"label\":\"%s\","
+        "\"af\":%.9g,\"ect\":%.9g,\"peaks\":%d,\"duration_us\":%u,"
+        "\"fixture\":%d,\"verified\":%s,\"samples_f32\":\"",
+        (unsigned long)session, (unsigned long)seq, (long long)endMs,
+        ecg_model_id, labels[r->label], r->af, r->ect, r->peaks, durationUs,
+        fixture, fixture < 0 ? "null" : matches ? "true" : "false");
+    if (n <= 0 || (size_t)n >= sizeof(packet)-3) return false;
+    size_t bytes = 0;
+    if (mbedtls_base64_encode((unsigned char*)packet+n, sizeof(packet)-n-3,
+                              &bytes, (const unsigned char*)signal, ECG_WINDOW*sizeof(float))) return false;
+    memcpy(packet+n+bytes, "\"}", 3);
+    return esp_mqtt_client_enqueue(client, "healthcare/" DEVICE_CODE "/prediction",
+                                   packet, 0, 1, 0, true) >= 0;
 }

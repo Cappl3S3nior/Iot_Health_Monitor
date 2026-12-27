@@ -2,6 +2,7 @@
 #define BACKEND_WIFI_H
 
 #include "ECG.h"
+#include "WindowModel.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +25,9 @@ void BackendWiFi_Loop(const Telemetry *values);
 
 // Gọi đúng một lần cho mỗi mẫu ECG mới đọc từ AD8232.
 void BackendWiFi_AddECG(const ECGSample *sample);
+bool BackendWiFi_SendWindow(uint32_t session, uint32_t seq, int64_t endMs,
+    const float *signal, const ECGDecision *result, unsigned durationUs,
+    int fixture, bool matches);
 
 #ifdef __cplusplus
 }

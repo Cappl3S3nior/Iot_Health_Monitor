@@ -3,6 +3,8 @@
 #include "MAX30100.h"
 #include "Filter.h"
 #include "ECG.h"
+#include "WindowTask.h"
+static bool windowReady;
 #include "BackendWiFi.h" // Thêm: đóng gói JSON và gửi hai luồng qua MQTT.
 
 // Thêm: điền tên và mật khẩu Wi-Fi. Để trống tên mạng khi chỉ cần xem Serial.
@@ -110,11 +112,25 @@ void setup()
         Serial.println("[WiFi] Kiem tra cau hinh WiFi va MQTT trong main.cpp");
     }
     // Đọc OUT và kiểm tra cả hai chân LO cùng nhịp 250 Hz trong ECG_Read().
-    ECG_Begin(4, LO_PLUS, LO_MINUS);
+    // ECG_Begin(4, LO_PLUS, LO_MINUS);
+    windowReady = WindowTask_Begin();
+    Serial.printf("[AI] %s mode=%s\n", windowReady ? "ready" : "allocation failed",
+                  ECG_REPLAY_MODE ? "REPLAY" : "LIVE");
+#if !ECG_REPLAY_MODE
+    if (!ECG_Begin(4, LO_PLUS, LO_MINUS) || !WindowTask_StartAcquisition(windowReady)) {
+        Serial.println("[ECG] Failed to start 250 Hz acquisition");
+    }
+#endif
 }
 
 void loop()
 {
+#if ECG_REPLAY_MODE
+    BackendWiFi_Loop(nullptr);
+    if (windowReady) WindowTask_Replay();
+    delay(2);
+    return;
+#endif
     
     /*
      * Check how many samples
@@ -193,12 +209,15 @@ void loop()
     }
 
     ECGSample ecg;
-    if (ECG_Read(&ecg)) 
+    // if (ECG_Read(&ecg))
+    for (unsigned i = 0; i < 16 && WindowTask_TakeSample(&ecg); ++i)
     {
         // Không ép mẫu về 0 theo mức LO tức thời sau khi đã lọc.
         BackendWiFi_AddECG(&ecg);
+        // if (windowReady) WindowTask_Push(&ecg);
         logEcg(ecg);
     }
+    if (windowReady) WindowTask_LogStatus();
 
 
     // Thêm: loop() cần quay lại trước 4 ms để kịp lấy mẫu ECG ở 250 Hz.
