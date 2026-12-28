@@ -45,12 +45,23 @@ def estimate_peak_offset(x, positions, peaks):
     return int(np.median(offsets)) if np.ptp(offsets) <= 10 else 0
 
 
-def load_data(dataset, part):
+def development_records(dataset):
+    records = records_for(dataset, "train") + records_for(dataset, "validation")
+    if set(records).intersection(records_for(dataset, "test")):
+        raise ValueError("Development overlaps test")
+    return records
+
+
+# def load_data(dataset, part):
+def load_data(dataset, part, *, development=False):
     """Đọc đúng split từ dữ liệu gốc, giữ nguyên bộ lọc B và luật gán nhãn."""
     folder = b.DATASET_DIR / dataset
     validate_groups(dataset, (folder / "RECORDS").read_text().split())
     chunks, rows = [], []
-    for rid in records_for(dataset, part):
+    if development and part != "train":
+        raise ValueError("Development refit requires train mode")
+    # for rid in records_for(dataset, part):
+    for rid in (development_records(dataset) if development else records_for(dataset, part)):
         path = folder / rid
         x, y, meta, _ = b.build_record(dataset, path)
         ann = b.wfdb.read_annotations(str(path), annotator="atr")
@@ -119,7 +130,9 @@ def describe(signal, peaks):
 class AFDBSelector:
     """Chỉ tính thống kê từ AFDB train. Chỉ số trả về trỏ vào mảng ban đầu."""
 
-    def __init__(self, x, rows):
+    # def __init__(self, x, rows):
+    def __init__(self, x, rows, *, development=False, cache=None):
+        permitted = development_records("afdb") if development else records_for("afdb", "train")
         if len(x) != len(rows) or not rows:
             raise ValueError("Invalid training data")
         self.rows = rows
@@ -130,14 +143,21 @@ class AFDBSelector:
         seen = set()
         for i, row in enumerate(rows):
             if (row["part"] != "train" or row["dataset"] != "afdb" or row["label"] != b.AFIB
-                    or row["record"] not in records_for("afdb", "train")):
+                    # or row["record"] not in records_for("afdb", "train")):
+                    or row["record"] not in permitted):
                 raise ValueError("Only AFDB training AFib windows are allowed")
             key = sha256(x[i].tobytes()).digest()
             if key in seen:
                 continue
             seen.add(key)
             self.episodes[row["episode"]].append(i)
-            result = describe(x[i, :, 0], row["peaks"])
+            # result = describe(x[i, :, 0], row["peaks"])
+            if cache is not None and key in cache:
+                result = cache[key]
+            else:
+                result = describe(x[i, :, 0], row["peaks"])
+                if cache is not None:
+                    cache[key] = result
             self.groups[i], self.patterns[i], self.templates[i], features[i] = result
 
         self.ids = list(self.groups)

@@ -42,8 +42,10 @@ def simulate():
     from AI.scripts import build_dataset as bd
     from AI.scripts.split_dataset import records_for
     from AI.scripts.verify_windows import exported_state
-    from AI.preprocessing.window_features import extraction
-    from AI.models.window_model import scores, decide
+    # from AI.preprocessing.window_features import extraction
+    # from AI.models.window_model import scores, decide
+    from AI.preprocessing.adaptive_features import features as extraction
+    from AI.models.adaptive import scores, classify
 
     torch.set_num_threads(1)
     state = exported_state()
@@ -93,8 +95,10 @@ def simulate():
             marks = []
             f = extraction(np.asarray(records).reshape(-1,2500,1), marks)
             # Independent decisions, so dropping a window cannot alter another's history.
-            pr = np.array([decide(float(a), float(e), []) if len(p) >= 4 else -1
-                           for (a,e),p in zip(scores(f,state), marks)]).reshape(-1,3)
+            # pr = np.array([decide(float(a), float(e), []) if len(p) >= 4 else -1
+                           # for (a,e),p in zip(scores(f,state), marks)]).reshape(-1,3)
+            pr = classify(f, scores(f,state), state, np.arange(len(f)), np.zeros(len(f)),
+                          np.array([len(p)>=4 for p in marks])).reshape(-1,3)
             print('correct clean/clipped/corrected', (pr == np.array(truths)[:,None]).sum(0),
                   'changed vs clean', (pr != pr[:,:1]).sum(0), flush=True)
 

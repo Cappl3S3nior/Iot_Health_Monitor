@@ -14,6 +14,7 @@ typedef struct {
     bool loPlus;          // Mức tức thời trên LO+ để kiểm tra tiếp xúc điện cực.
     bool loMinus;         // Mức tức thời trên LO-.
     bool leadsOff;        // Trạng thái mất điện cực sau khi loại xung ngắn.
+    uint32_t sampleIndex; // Assigned before the network queue.
 } ECGSample;
 
 #ifdef __cplusplus

@@ -58,6 +58,33 @@ float spo2AvgState   = 0.0;
 
 // Thêm: chỉ đọc FIFO khi MAX30100 đã khởi tạo thành công.
 static bool max30100Ready = false;
+static PulseWatch pulse = {};
+static uint32_t lastFifoPoll;
+
+static void clearPulseReading()
+{
+    heartRate = spo2 = 0.0f;
+    bpmMedCount = spo2MedCount = 0;
+    bpmAvgState = spo2AvgState = 0.0f;
+    lastBeatTime = 0;
+    dynamicThreshold = NOISE_FLOOR;
+    currentMin = 0;
+    isBelowThreshold = false;
+    irAC_Sum = redAC_Sum = irDC_Sum = redDC_Sum = 0;
+    sampleCount = 0;
+}
+
+static void checkPulseTimeout()
+{
+    PulseState previous = pulse.state;
+    PulseState state = pulse_poll(&pulse, millis());
+    if (state == previous) return;
+    clearPulseReading();
+    if (state == PULSE_UNAVAILABLE) {
+        isFingerPresent = false;
+        fingerPlacedTime = 0;
+    }
+}
 
 void setup()
 {
@@ -136,7 +163,14 @@ void loop()
      * Check how many samples
      * are waiting in FIFO.
      */
-    uint8_t count = max30100Ready ? MAX30100_GetFIFOCount() : 0;
+    // uint8_t count = max30100Ready ? MAX30100_GetFIFOCount() : 0;
+    checkPulseTimeout();
+    uint8_t count = 0;
+    // Poll at most twice per nominal PPG sample, leaving time for ECG and MQTT.
+    if (max30100Ready && millis() - lastFifoPoll >= 5U) {
+        lastFifoPoll = millis();
+        count = MAX30100_GetFIFOCount();
+    }
     while (count > 0)
     {
         uint16_t ir;
@@ -147,23 +181,26 @@ void loop()
             float ir_filtered  = bpf_update(&ir_filter, ir);
             float red_filtered  = bpf_update(&red_filter, red);
 
-            UpdateSpO2Accumulator(ir, red, ir_filtered, red_filtered);
+            // UpdateSpO2Accumulator(ir, red, ir_filtered, red_filtered);
+            checkPulseTimeout();
+            pulse_sample(&pulse, millis(), ir >= 15000, false);
             if (ir < 15000) 
             {
                 // 1. Chưa có ngón tay -> Reset toàn bộ trạng thái về ban đầu
                 isFingerPresent = false;
                 fingerPlacedTime = 0;
-                lastBeatTime = 0;
-                dynamicThreshold = NOISE_FLOOR;
-                isBelowThreshold = false;
-                currentMin = 0.0;
-                heartRate = 0.0;
-                spo2 = 0.0;
-                //filter
-                bpmMedCount  = 0;
-                bpmAvgState  = 0.0;
-                spo2MedCount = 0;
-                spo2AvgState = 0.0;
+                // lastBeatTime = 0;
+                // dynamicThreshold = NOISE_FLOOR;
+                // isBelowThreshold = false;
+                // currentMin = 0.0;
+                // heartRate = 0.0;
+                // spo2 = 0.0;
+                // //filter
+                // bpmMedCount  = 0;
+                // bpmAvgState  = 0.0;
+                // spo2MedCount = 0;
+                // spo2AvgState = 0.0;
+                clearPulseReading();
             } 
             else 
             {
@@ -178,6 +215,7 @@ void loop()
                 if (millis() - fingerPlacedTime > 1000)
                 {
                     // Hàm dò trả 0 giữa hai nhịp. OLED và MQTT dùng heartRate đã lọc gần nhất.
+                    UpdateSpO2Accumulator(ir, red, ir_filtered, red_filtered);
                     const float newBpm = detectHeartRate(ir_filtered);
                     if (newBpm > 0)
                     {
@@ -191,6 +229,7 @@ void loop()
                         float finalBPM  = movingAverageFilter(medBPM, bpmAvgState, 0.3);
                         float finalSpO2 = movingAverageFilter(medSpO2, spo2AvgState, 0.3);
 
+                        pulse_sample(&pulse, millis(), true, true);
                         heartRate = finalBPM;
                         spo2 = finalSpO2;
 
@@ -223,8 +262,10 @@ void loop()
     // Thêm: loop() cần quay lại trước 4 ms để kịp lấy mẫu ECG ở 250 Hz.
     // delay(5);
 
-    // Thêm: module tự kiểm tra kết nối và chỉ gửi các chỉ số này mỗi 3 giây.
-    const Telemetry values = {heartRate, spo2, systolicBP, diastolicBP, bodyTemp};
+    // // Thêm: module tự kiểm tra kết nối và chỉ gửi các chỉ số này mỗi 3 giây.
+    // const Telemetry values = {heartRate, spo2, systolicBP, diastolicBP, bodyTemp};
+    checkPulseTimeout();
+    const Telemetry values = {heartRate, spo2, systolicBP, diastolicBP, bodyTemp, pulse.state};
 
     BackendWiFi_Loop(&values);
 

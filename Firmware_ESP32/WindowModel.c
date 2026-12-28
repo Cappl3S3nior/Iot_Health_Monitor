@@ -18,6 +18,7 @@ static double filtered[SPAN+2*PAD], energy[SPAN];
 static union {
     float sorted[N];
     double qrs[K][Q];
+    struct { float wave[50][50], qrs[50][Q]; } pre;
 } work;
 static int peaks[K];
 
@@ -53,6 +54,7 @@ static double mad(const double *x,int n) {
     return median(v,n);
 }
 static double maximum(const double *x,int n) {
+    if (n<=0) return 0;
     double m=x[0];
     for(int i=1;i<n;i++) if(x[i]>m) m=x[i];
     return m;
@@ -118,6 +120,113 @@ static int locate(int *dst,double height,double prominence) {
     }
     return total;
 }
+// Weak peaks are suppressed only if the same short delay repeats at least three times.
+static int remove_doubles(int n) {
+    if (n < 7) return n;
+    double gaps[K];
+    int candidate[K], k = 0;
+    for (int i=0; i+1<n; ++i) {
+        int d = peaks[i+1]-peaks[i];
+        if (d<=65 && energy[peaks[i]]<.42*energy[peaks[i+1]] &&
+            (!i || peaks[i]-peaks[i-1]>110)) {
+            candidate[k]=i;
+            gaps[k++]=d;
+        }
+    }
+    if (k<3) return n;
+    double typical=median(gaps,k);
+    int omit[K]={0}, matches=0;
+    for (int j=0; j<k; ++j) {
+        if (fabs(gaps[j]-typical)<=7) {
+            omit[candidate[j]]=1;
+            ++matches;
+        }
+    }
+    if (matches<3) return n;
+    int used=0;
+    for (int i=0; i<n; ++i) if (!omit[i]) peaks[used++]=peaks[i];
+    return used;
+}
+
+static float normalize_vector(float *v,int len) {
+    float sum=0;
+    for (int i=0; i<len; ++i) sum+=v[i]*v[i];
+    float mag=fmaxf(1.e-8f,sqrtf(sum));
+    for (int i=0; i<len; ++i) v[i]/=mag;
+    return mag;
+}
+
+// Only central peaks contribute. Neighbouring frames may inform RR but not the template.
+// Reuse the QRS scratch area after the 119 base features have been computed.
+static void pre_qrs(const float *x,const int *pos,int count,float *f) {
+    float sum[50]={0}, center[Q]={0};
+    double rr[K], similarity[K], ratio[K], location[K], variation[K];
+    int beats[K], n=0;
+    memset(f,0,10*sizeof(float));
+    for (int i=1;i<count;++i) {
+        int p=pos[i];
+        rr[i-1]=p-pos[i-1];
+        if (rr[i-1]<105) continue;
+        beats[n]=i;
+        float *u=work.pre.wave[n], *q=work.pre.qrs[n];
+        float mean=0, slope=0;
+        for(int j=0;j<50;++j) mean+=x[p-70+j];
+        for(int j=0;j<50;++j) {
+            u[j]=x[p-70+j]-mean/50;
+            slope+=u[j]*(j-24.5f);
+        }
+        int peak=0;
+        for(int j=0;j<50;++j) {
+            u[j]-=(slope/10412.5f)*(j-24.5f);
+            if(fabsf(u[j])>fabsf(u[peak])) peak=j;
+        }
+        location[n]=(peak-24.5f)/25;
+        float mag=normalize_vector(u,50);
+        float lo=x[p],hi=x[p],dv=0;
+        for(int j=p-10;j<p;++j) { lo=fminf(lo,x[j]); hi=fmaxf(hi,x[j]); }
+        ratio[n]=fmin(1,mag/sqrt(50.)/fmaxf(hi-lo,1.e-6f));
+        for(int j=0;j<50;++j) {
+            sum[j]+=u[j];
+            if(j) dv+=(u[j]-u[j-1])*(u[j]-u[j-1]);
+        }
+        variation[n]=fmaxf(sqrtf(dv),1.e-8f);
+        mean=0;
+        for(int j=0;j<Q;++j) {
+            q[j]=x[(int)clip(p+j-15,0,N-1)];
+            mean+=q[j];
+        }
+        for(int j=0;j<Q;++j) q[j]-=mean/Q;
+        normalize_vector(q,Q);
+        for(int j=0;j<Q;++j) center[j]+=q[j];
+        ++n;
+    }
+    if(!n) return;
+    normalize_vector(center,Q);
+    double med=median(rr,count-1), agreement=0;
+    int kept=0,similar=0;
+    for(int k=0;k<n;++k) {
+        int i=beats[k];
+        double product=0;
+        float corr=0;
+        for(int j=0;j<50;++j) product+=(double)work.pre.wave[k][j]*sum[j];
+        for(int j=0;j<Q;++j) corr+=work.pre.qrs[k][j]*center[j];
+        similarity[k]=(product-1)/(n>1?n-1:1);
+        similar+=similarity[k]>.3;
+        double prev=rr[i-1], post=i<count-1?rr[i]:0;
+        int early=prev<.9*med && post>1.06*med;
+        int unusual=corr<.75 && (prev<.95*med || prev<.86*post);
+        kept+=!early && !unusual;
+        agreement+=corr;
+    }
+    if(n>=3) {
+        f[0]=avg(similarity,n); f[1]=sd(similarity,n); f[2]=(float)similar/n;
+        f[3]=avg(ratio,n); f[4]=sd(ratio,n); f[5]=sd(location,n);
+        f[6]=avg(variation,n); f[7]=sd(variation,n);
+    }
+    f[8]=(float)kept/n;
+    f[9]=agreement/n;
+}
+
 // static int detect(const float *x) {
 static int detect(const float *x,const float *left,const float *right,int *positions) {
     origin=left?ECG_CONTEXT:0;
@@ -177,6 +286,7 @@ static int detect(const float *x,const float *left,const float *right,int *posit
             memcpy(peaks,merged,used*sizeof(int)); n=used;
         }
     }
+    n=remove_doubles(n);
     for(int i=0;i<n;i++){
         int a=peaks[i],best=a>16?a-16:0;
         // for(int j=best+1;j<=a+16 && j<N;j++) if(fabs(z[j])>fabs(z[best])) best=j;
@@ -307,6 +417,9 @@ int ecg_features_context(const float *signal,const float *left,const float *righ
                          float *f,int *positions) {
     // int beats=detect(signal);
     // if(beats<4) return 0;
+    // int count=detect(signal,left,right,positions);
+    int central[K];
+    if (!positions) positions=central;
     int count=detect(signal,left,right,positions);
     if(count<4) return 0;
     int beats=featureBeats;
@@ -403,6 +516,7 @@ int ecg_features_context(const float *signal,const float *left,const float *righ
         const int take[]={0,2,10,11,16,18,19,20};
         for(int i=0;i<8;i++) f[111+i]=tmp[take[i]];
     } else memset(f+103,0,16*sizeof(float));
+    pre_qrs(signal,positions,count,f+119);
     // return beats;
     return count;
 }
@@ -412,12 +526,15 @@ static const float *dense(const float *w,const float *x,int inputs,float *y,int 
     for(int i=0;i<outputs;i++){
         float v=bias[i];
         for(int j=0;j<inputs;j++) v+=*w++ * x[j];
-        y[i]=outputs>1?fmaxf(0,v):v;
+        // y[i]=outputs>1?fmaxf(0,v):v;
+        // The three Fusion logits and the single binary logits are linear.
+        y[i]=outputs>3?fmaxf(0,v):v;
     }
     return bias+outputs;
 }
 static float model(const float *w,const float *f,int n) {
-    float x[119],a[32],b[16],logit;
+    // float x[119],a[32],b[16],logit;
+    float x[127],a[32],b[16],logit;
     for(int i=0;i<n;i++) x[i]=clip((f[i]-w[i])/w[n+i],-5,5);
     w=dense(w+2*n,x,n,a,32);
     w=dense(w,a,32,b,16);
@@ -425,21 +542,56 @@ static float model(const float *w,const float *f,int n) {
     return 1.f/(1.f+expf(-logit));
 }
 int ecg_decide(ECGHistory *h,float af,float ect) {
-    int n=h->count,votes=0,label;
-    double sum=0;
-    for(int i=0;i<n;i++){
-        sum+=h->af[i]; votes+=h->af[i]<.5 && h->ect[i]>=.5;
+    // int n=h->count,votes=0,label;
+    // double sum=0;
+    // for(int i=0;i<n;i++){
+        // sum+=h->af[i]; votes+=h->af[i]<.5 && h->ect[i]>=.5;
+    // }
+    // double context=(sum+(5-n)*af)/5;
+    // double smooth=af*(1-.15*n)+.15*sum;
+    // if(af>=.5 && af<.95 && ect>=.75 && context<.35 && votes>=2) label=2;
+    // else if(af>=.5 || (ect>=.5 && af>=.02 && smooth>=ect/(1.+ect))) label=1;
+    // else label=ect>=.5?2:0;
+    // if(n==5){
+        // memmove(h->af,h->af+1,4*sizeof(float));
+        // memmove(h->ect,h->ect+1,4*sizeof(float)); n--;
+    // }
+    // h->af[n]=af; h->ect[n]=ect; h->count=n+1;
+    // A transition clears Fusion's context only. The gate still sees five raw scores.
+    int n=h->count;
+    int used=n ? h->used : 0;
+    if(n>=5) {
+        float recent=0, last=h->af[n-1];
+        for(int j=1;j<=5;++j) recent+=h->af[n-j];
+        if((af>.85f && last>.85f && recent/5<.45f) ||
+           (af<.15f && last<.15f && recent/5>.55f)) used=0;
     }
-    double context=(sum+(5-n)*af)/5;
-    double smooth=af*(1-.15*n)+.15*sum;
-    if(af>=.5 && af<.95 && ect>=.75 && context<.35 && votes>=2) label=2;
-    else if(af>=.5 || (ect>=.5 && af>=.02 && smooth>=ect/(1.+ect))) label=1;
-    else label=ect>=.5?2:0;
-    if(n==5){
-        memmove(h->af,h->af+1,4*sizeof(float));
-        memmove(h->ect,h->ect+1,4*sizeof(float)); n--;
+    int n5=used<5?used:5, votes=0;
+    double ps=0,es=0;
+    float all_p=0,all_e=0;
+    for(int j=1;j<=used;++j) {
+        float a=h->af[n-j], e=h->ect[n-j];
+        all_p+=a; all_e+=e;
+        if(j<=5) { ps+=a; es+=e; votes+=a<.5f && e>=.5f; }
+    }
+    float x[9]={af,ect,(ps+(5-n5)*(double)af)/5,(es+(5-n5)*(double)ect)/5,
+                .15*ps+(1-.15*n5)*af,votes/5.f,af*ect,
+                (all_p+af)/(1+used),(all_e+ect)/(1+used)};
+    const float *w=ecg_weights+7546;
+    for(int j=0;j<9;++j) x[j]=clip((x[j]-w[j])/w[9+j],-5,5);
+    float hidden[16], logits[3];
+    w=dense(w+18,x,9,hidden,16);
+    dense(w,hidden,16,logits,3);
+    if(af<.05f) logits[1]=-1.e4f;
+    int label=0;
+    for(int j=1;j<3;++j) if(logits[j]>logits[label]) label=j;
+    if(n==ECG_HISTORY) {
+        --n;
+        memmove(h->af,h->af+1,n*sizeof(float));
+        memmove(h->ect,h->ect+1,n*sizeof(float));
     }
     h->af[n]=af; h->ect[n]=ect; h->count=n+1;
+    h->used=used<ECG_HISTORY?used+1:used;
     return label;
 }
 int ecg_infer(const float *x,ECGHistory *history,ECGDecision *out) {
@@ -448,13 +600,27 @@ int ecg_infer(const float *x,ECGHistory *history,ECGDecision *out) {
 
 int ecg_infer_context(const float *x,const float *left,const float *right,
                       ECGHistory *history,ECGDecision *out) {
-    float features[119];
+    // float features[119];
+    float features[ECG_FEATURES];
     *out=(ECGDecision){.label=-1};
     // out->peaks=ecg_features(x,features);
     out->peaks=ecg_features_context(x,left,right,features,NULL);
     if(!out->peaks){ history->count=0; return 0; }
-    out->af=model(ecg_weights,features,119);
-    out->ect=model(ecg_weights+4623,features,61);
+    // out->af=model(ecg_weights,features,119);
+    // out->ect=model(ecg_weights+4623,features,61);
+    // out->label=ecg_decide(history,out->af,out->ect);
+    out->af=model(ecg_weights,features,127);
+    out->ect=model(ecg_weights+4895,features,61);
+    if(features[118]>.5f) {
+        float trust=features[127]*clip(features[128],0,1);
+        float mix=out->ect*(1-trust);
+        // Training medians become zeros after standardization.
+        memcpy(features+119,ecg_weights+119,8*sizeof(float));
+        float neutral=model(ecg_weights,features,127);
+        out->af=(1-mix)*out->af+mix*neutral;
+    }
     out->label=ecg_decide(history,out->af,out->ect);
+    if(features[105]>=.8f && features[104]<=.5f && features[106]>=.25f)
+        out->label=2;
     return 1;
 }

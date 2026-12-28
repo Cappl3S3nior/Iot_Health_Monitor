@@ -129,6 +129,16 @@ bool ECG_Begin(uint8_t adcPin, uint8_t loPlusPin, uint8_t loMinusPin)
 
 static void readSample(ECGSample *sample, uint32_t nowUs, bool missedSample)
 {
+    static uint32_t nextIndex, previousReadUs;
+    static bool hasRead;
+    // Reserve at least one missing slot when the acquisition timer skipped.
+    if (missedSample && hasRead) {
+        const uint32_t periods = (nowUs - previousReadUs) / SAMPLE_PERIOD_US;
+        nextIndex += periods > 1U ? periods - 1U : 1U;
+    }
+    sample->sampleIndex = nextIndex++;
+    previousReadUs = nowUs;
+    hasRead = true;
     sample->timestampUs = nowUs;
     sample->missedSample = missedSample;
     sample->raw = analogRead(ecgAdcPin);

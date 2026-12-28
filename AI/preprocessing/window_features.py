@@ -12,7 +12,24 @@ CONTEXT = 300  # 1.2 s each side, same record and uninterrupted sampling only
 
 
 # def encode(x):
-def encode(x, left=None, right=None):
+def remove_doubles(peaks, energy):
+    """Only remove a repeated weak-before-strong pattern, never an isolated pair."""
+    if len(peaks) < 7:
+        return peaks
+    d = np.diff(peaks)
+    candidates = np.flatnonzero(
+        (d <= 65) & (energy[peaks[:-1]] < .42 * energy[peaks[1:]])
+        & (np.r_[250, d[:-1]] > 110)
+    )
+    if len(candidates) < 3:
+        return peaks
+    gaps = d[candidates]
+    matching = candidates[abs(gaps - np.median(gaps)) <= 7]
+    return np.delete(peaks, matching) if len(matching) >= 3 else peaks
+
+
+# def encode(x, left=None, right=None):
+def encode(x, left=None, right=None, *, deduplicate=False):
     markers = []
     # z = x[:, :, 0]
     center = x[:, :, 0]
@@ -42,6 +59,8 @@ def encode(x, left=None, right=None):
                         add.append(pos[e[pos].argmax()])
                 if add:
                     peaks = np.sort(np.r_[peaks, add])
+        if deduplicate:
+            peaks = remove_doubles(peaks, e)
         # if len(peaks) == 0:
         #     peaks = np.array([1250])
         # ii = np.clip(peaks[:, None] + np.arange(-16, 17), 0, 2499)
@@ -79,7 +98,8 @@ def encode(x, left=None, right=None):
 
 
 # def extraction(x, save=None):
-def extraction(x, save=None, *, left=None, right=None):
+# def extraction(x, save=None, *, left=None, right=None):
+def extraction(x, save=None, *, left=None, right=None, deduplicate=False):
     if x.ndim != 3 or x.shape[1:] != (2500, 1) or not len(x):
         raise ValueError("Expected (windows,2500,1)")
     # x = normalize_ecg(x)
@@ -100,7 +120,9 @@ def extraction(x, save=None, *, left=None, right=None):
     for i in range(0, len(x), 256):
         # batch, counts, marks = encode(x[i : i + 256])
         batch, counts, marks = encode(x[i:i+256],
-            None if left is None else left[i:i+256], None if right is None else right[i:i+256])
+            # None if left is None else left[i:i+256], None if right is None else right[i:i+256])
+            None if left is None else left[i:i+256], None if right is None else right[i:i+256],
+            deduplicate=deduplicate)
         if save is not None:
             save.extend(marks)
         for sig, n in zip(batch, counts):

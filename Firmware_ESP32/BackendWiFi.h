@@ -3,6 +3,7 @@
 
 #include "ECG.h"
 #include "WindowModel.h"
+#include "PulseWatch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,7 @@ typedef struct {
     float systolicBP;
     float diastolicBP;
     float bodyTemp;
+    PulseState pulseState;
 } Telemetry;
 
 // Khởi động Wi-Fi một lần trong setup(). Dùng IP LAN của máy chạy Mosquitto.

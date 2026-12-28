@@ -16,7 +16,8 @@
 static const char ECG_TOPIC[] = "healthcare/" DEVICE_CODE "/ecg";
 static const char TELEMETRY_TOPIC[] = "healthcare/" DEVICE_CODE "/telemetry";
 static const uint16_t MQTT_PORT = 1883;
-static const uint32_t TELEMETRY_INTERVAL_MS = 3000;
+// static const uint32_t TELEMETRY_INTERVAL_MS = 3000;
+static PulseState lastPulseState = PULSE_UNAVAILABLE;
 static const size_t SAMPLES_PER_PACKET = 50; // 250 Hz, mỗi gói dài 200 ms.
 static const int MQTT_POLL_INTERVAL_MS = 25;
 
@@ -29,7 +30,8 @@ static uint32_t lastTelemetryMs;
 // Sau khi lọc, ECG dao động quanh 0 nên cần giữ cả dấu âm và phần thập phân.
 static float ecgBuffer[SAMPLES_PER_PACKET];
 static size_t ecgCount;
-static uint32_t lastSampleUs;
+// static uint32_t lastSampleUs;
+static uint32_t lastSampleUs, lastSampleIndex;
 static float latestEcg;
 static bool hasEcg;
 
@@ -153,10 +155,18 @@ bool BackendWiFi_Begin(const char *ssid, const char *password, const char *broke
 
 // Bridge cũ đóng dấu thời gian tại PC. ESP32 dùng NTP và ghi giờ Việt Nam
 // kèm mili giây để phân biệt các gói ECG trong cùng một giây.
-static void makeTimestamp(char timestamp[32])
+// static void makeTimestamp(char timestamp[32])
+static void makeTimestamp(char timestamp[32], uint32_t ageUs = 0)
 {
     struct timeval now;
     gettimeofday(&now, NULL);
+    // Date the last acquisition, even when the main loop drains a backlog.
+    now.tv_sec -= ageUs / 1000000U;
+    now.tv_usec -= (long)(ageUs % 1000000U);
+    if (now.tv_usec < 0) {
+        now.tv_usec += 1000000;
+        --now.tv_sec;
+    }
     const time_t vietnamTime = now.tv_sec + 7 * 3600;
     struct tm local;
     gmtime_r(&vietnamTime, &local);
@@ -180,14 +190,22 @@ static void publish(const char *topic, const char *json)
 static void sendEcgPacket()
 {
     char timestamp[32];
-    makeTimestamp(timestamp);
+    // makeTimestamp(timestamp);
+    makeTimestamp(timestamp, (uint32_t)micros() - lastSampleUs);
+    ECGWindowStatus ai;
+    WindowTask_GetStatus(&ai);
+    const uint32_t first = lastSampleIndex - (uint32_t)ecgCount + 1U;
     // Chừa chỗ cho dấu âm, hai chữ số thập phân và dấu phẩy giữa các mẫu.
-    char json[160 + 12 * SAMPLES_PER_PACKET];
+    // char json[160 + 12 * SAMPLES_PER_PACKET];
+    char json[224 + 12 * SAMPLES_PER_PACKET];
     size_t used = snprintf(json, sizeof(json),
         "{\"device_code\":\"" DEVICE_CODE "\",\"timestamp\":\"%s\","
-        "\"sampling_rate\":%u,\"samples\":[", timestamp, ECG_SAMPLE_RATE_HZ);
+        // "\"sampling_rate\":%u,\"samples\":[", timestamp, ECG_SAMPLE_RATE_HZ);
+        "\"sampling_rate\":%u,\"boot_id\":%lu,\"first_sample\":%lu,\"samples\":[",
+        timestamp, ECG_SAMPLE_RATE_HZ, (unsigned long)ai.boot_id, (unsigned long)first);
 
-    for (size_t i = 0; i < SAMPLES_PER_PACKET; ++i) {
+    // for (size_t i = 0; i < SAMPLES_PER_PACKET; ++i) {
+    for (size_t i = 0; i < ecgCount; ++i) {
         const int length = snprintf(json + used, sizeof(json) - used, "%s%.2f",
                                     i == 0 ? "" : ",", ecgBuffer[i]);
         // Phải còn chỗ cho dấu đóng mảng, đóng đối tượng và ký tự kết thúc chuỗi.
@@ -206,10 +224,14 @@ void BackendWiFi_AddECG(const ECGSample *sample)
         return;
     }
     // Không ghép hai đoạn sóng cách nhau bởi một khoảng mất mẫu vào cùng một gói.
-    if (sample->timestampUs - lastSampleUs >= 2 * (1000000UL / ECG_SAMPLE_RATE_HZ)) {
+    // if (sample->timestampUs - lastSampleUs >= 2 * (1000000UL / ECG_SAMPLE_RATE_HZ)) {
+    if (ecgCount && (sample->sampleIndex != lastSampleIndex + 1U || sample->missedSample)) {
+        // Preserve the prefix before a discontinuity, even if shorter than 50.
+        sendEcgPacket();
         ecgCount = 0;
     }
     lastSampleUs = sample->timestampUs;
+    lastSampleIndex = sample->sampleIndex;
     // ECG_Read() đã xử lý mất điện cực. Cả hai topic dùng cùng một giá trị.
     latestEcg = sample->filtered;
     if (!isfinite(latestEcg)) {
@@ -244,32 +266,39 @@ static void sendTelemetry(const Telemetry *values)
     const int ecgLength = snprintf(ecg, sizeof(ecg), "%.2f", latestEcg);
     const bool validEcg = hasEcg && ecgLength > 0 && (size_t)ecgLength < sizeof(ecg);
     // Giữ BPM bằng số 0 trong JSON khi không có ngón tay.
-    const char *heartRate = values->heartRate == 0.0f ? "0" : measurement(values->heartRate, hr);
+    // const char *heartRate = values->heartRate == 0.0f ? "0" : measurement(values->heartRate, hr);
+    const char *heartRate = values->pulseState == PULSE_NO_CONTACT ? "0" :
+        values->pulseState == PULSE_VALID ? measurement(values->heartRate, hr) : "null";
     // Chưa có phép đo chất lượng tín hiệu và pin, giữ đủ hai khóa với giá trị null.
     // char json[384];
     ECGWindowStatus ai;
     WindowTask_GetStatus(&ai);
     // char json[768];
-    char json[896];
+    // char json[896];
+    char json[1024];
     const int length = snprintf(json, sizeof(json),
         "{\"device_code\":\"" DEVICE_CODE "\",\"timestamp\":\"%s\","
         "\"heart_rate\":%s,\"spo2\":%s,\"systolic_bp\":%s,\"diastolic_bp\":%s,"
         // "\"body_temp\":%s,\"ecg_value\":%s,\"signal_quality\":null,\"battery_level\":null}",
         "\"body_temp\":%s,\"ecg_value\":%s,\"signal_quality\":null,\"battery_level\":null,"
+        "\"pulse_state\":\"%s\","
         "\"ai_status\":{\"boot_id\":%lu,\"buffer_samples\":%lu,\"window_samples\":%lu,"
         "\"gaps\":%lu,\"leads\":%lu,\"adc_zero\":%lu,\"adc_max\":%lu,\"flat\":%lu,"
         "\"invalid\":%lu,\"busy\":%lu,\"stream_drop\":%lu,\"rejected\":%lu,"
-        "\"clip_rejected\":%lu,"
+        // "\"clip_rejected\":%lu,"
+        "\"clip_rejected\":%lu,\"completed\":%lu,\"interrupted\":%lu,"
         "\"queued\":%lu,\"skipped\":%lu,\"acquiring\":%s,\"inference_enabled\":%s}}",
         timestamp, heartRate, measurement(values->spo2, oxygen),
         measurement(values->systolicBP, sbp), measurement(values->diastolicBP, dbp),
         // measurement(values->bodyTemp, temp), validEcg ? ecg : "null");
         measurement(values->bodyTemp, temp), validEcg ? ecg : "null",
+        pulse_name(values->pulseState),
         (unsigned long)ai.boot_id, (unsigned long)ai.buffer_samples, (unsigned long)ai.window_samples,
         (unsigned long)ai.gaps, (unsigned long)ai.leads, (unsigned long)ai.adc_zero,
         (unsigned long)ai.adc_max, (unsigned long)ai.flat, (unsigned long)ai.invalid,
         (unsigned long)ai.busy, (unsigned long)ai.stream_drop, (unsigned long)ai.rejected,
-        (unsigned long)ai.clip_rejected,
+        // (unsigned long)ai.clip_rejected,
+        (unsigned long)ai.clip_rejected, (unsigned long)ai.completed, (unsigned long)ai.interrupted,
         (unsigned long)ai.queued, (unsigned long)ai.skipped,
         ai.acquiring ? "true" : "false", ai.inference_enabled ? "true" : "false");
     if (length > 0 && (size_t)length < sizeof(json)) {
@@ -313,7 +342,9 @@ void BackendWiFi_Loop(const Telemetry *values)
         lastTelemetryMs = nowMs;
         Serial.println(ready ? "[MQTT] San sang gui ECG va telemetry" : "[MQTT] Mat ket noi");
     }
-    if (ready && values && nowMs - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+    // if (ready && values && nowMs - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+    if (ready && values && pulse_due(nowMs, lastTelemetryMs, values->pulseState, lastPulseState)) {
+        lastPulseState = values->pulseState;
         lastTelemetryMs = nowMs;
         sendTelemetry(values);
     }

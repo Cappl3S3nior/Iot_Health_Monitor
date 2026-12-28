@@ -15,6 +15,7 @@ typedef struct {
     uint32_t gaps, leads, adc_zero, adc_max, flat, invalid, busy, stream_drop;
     uint32_t rejected, queued, skipped;
     uint32_t clip_rejected;
+    uint32_t completed, interrupted;
     bool acquiring, inference_enabled;
 } ECGWindowStatus;
 

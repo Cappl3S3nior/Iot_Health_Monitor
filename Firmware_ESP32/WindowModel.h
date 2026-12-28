@@ -4,11 +4,15 @@
 extern "C" {
 #endif
 #define ECG_WINDOW 2500
-#define ECG_FEATURES 119
+// #define ECG_FEATURES 119
+#define ECG_FEATURES 129  // 127 rhythm inputs + two mixing coefficients
+#define ECG_HISTORY 12
 #define ECG_CONTEXT 300  // 1.2 s at 250 Hz, borrowed only from adjacent samples
 typedef struct {
-    float af[5], ect[5];
+    // float af[5], ect[5];
+    float af[ECG_HISTORY], ect[ECG_HISTORY];
     int count;
+    int used; // Number since the last transition, bounded by count.
 } ECGHistory;
 typedef struct {
     float af, ect;

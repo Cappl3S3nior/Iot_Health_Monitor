@@ -8,14 +8,19 @@ import os
 from pathlib import Path
 import torch
 import numpy as np
-from AI.preprocessing.window_features import extraction
-from AI.models.window_model import scores, decide, LABELS
+# from AI.preprocessing.window_features import extraction
+# from AI.models.window_model import scores, decide, LABELS
+from AI.preprocessing.adaptive_features import features as extraction
+from AI.models.adaptive import scores, classify
+from AI.models.window_model import LABELS
 from AI.scripts.train_windows import CHECKPOINT, FW, validation
 from AI.scripts.verify_windows import exported_state
 
 
 class History(ct.Structure):
-    _fields_ = [("af", ct.c_float * 5), ("ect", ct.c_float * 5), ("count", ct.c_int)]
+    # _fields_ = [("af", ct.c_float * 5), ("ect", ct.c_float * 5), ("count", ct.c_int)]
+    _fields_ = [("af", ct.c_float * 12), ("ect", ct.c_float * 12),
+                ("count", ct.c_int), ("used", ct.c_int)]
 
 
 class Result(ct.Structure):
@@ -37,7 +42,8 @@ def check(lib, full):
     if CHECKPOINT.exists():
         trained = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
         assert state["version"] == trained["version"], "Weights and checkpoint differ"
-        for name in ("rhythm", "ectopic"):
+        # for name in ("rhythm", "ectopic"):
+        for name in ("rhythm", "ectopic", "fusion"):
             for key in ("median", "sd"):
                 assert torch.equal(state[name][key], trained[name][key])
             for key, tensor in trained[name]["weights"].items():
@@ -63,7 +69,16 @@ def check(lib, full):
         (0.3, 0.7),
         (0.05, 0.05),
     ]:
-        assert lib.ecg_decide(ct.byref(h), *pair) == decide(*pair, past)
+        # assert lib.ecg_decide(ct.byref(h), *pair) == decide(*pair, past)
+        past.append(pair)
+    # Two sharp transitions, a full history and deterministic boundary scores.
+    past.extend([(0.01, 0.9)] * 8 + [(0.98, 0.6)] * 9 + [(0.01, 0.6)] * 8)
+    past.extend(np.random.default_rng(42).random((500, 2)))
+    expected = classify(np.zeros((len(past),129),"f"), np.asarray(past,"f"), state,
+                        np.zeros(len(past)),np.arange(len(past))*10,np.ones(len(past),bool))
+    for j,pair in enumerate(past):
+        assert lib.ecg_decide(ct.byref(h), *pair) == expected[j], j
+    assert h.count == 12
     assert (
         not lib.ecg_infer(np.zeros(2500, "f"), ct.byref(h), ct.byref(res))
         and h.count == 0
@@ -71,10 +86,17 @@ def check(lib, full):
     for i, x in enumerate(samples):
         h = History()
         assert lib.ecg_infer(x, ct.byref(h), ct.byref(res))
-        assert res.label == decide(float(refs[i, 0]), float(refs[i, 1]), [])
+        # assert res.label == decide(float(refs[i, 0]), float(refs[i, 1]), [])
+        assert res.label == (ct.c_int * 3).in_dll(lib, "ecg_expected")[i]
+        ref = classify(extraction(samples), refs, state, np.arange(3),
+                       np.zeros(3), np.ones(3,bool))
+        assert res.label == ref[i]
         print("Replay", LABELS[i], "=>", LABELS[res.label], res.af, res.ect, res.peaks)
         np.testing.assert_allclose([res.af, res.ect], refs[i], atol=2e-4)
     np.testing.assert_allclose(scores(extraction(samples), state), refs, atol=2e-5)
+    from AI.tests.test_adaptive import transitions, roundtrip
+    transitions()
+    roundtrip(lib, samples, state["version"], History, Result)
     if not full:
         return
     x, rows = validation()
@@ -84,7 +106,12 @@ def check(lib, full):
     last = None
     failures = []
     worst = np.zeros(2)
-    f = np.zeros(119, "f")
+    # f = np.zeros(119, "f")
+    f = np.zeros(129, "f")
+    decisions = classify(features, probabilities, state,
+                         np.array([r["record"] for r in rows]),
+                         np.array([r["start_sec"] for r in rows]),
+                         np.array([len(p)>=4 for p in marks]))
     skipped = 0
     for j, (r, peaks, (a, e)) in enumerate(zip(rows, marks, probabilities)):
         if last != (r["record"], r["start_sec"]):
@@ -101,7 +128,8 @@ def check(lib, full):
         lib.ecg_features(signal, f)
         err = abs(features[j] - f)
         diff = max(abs(a - res.af), abs(e - res.ect))
-        expected = decide(float(a), float(e), past)
+        # expected = decide(float(a), float(e), past)
+        expected = decisions[j]
         worst = np.maximum(worst, [err.max(), diff])
         if (
             not ok

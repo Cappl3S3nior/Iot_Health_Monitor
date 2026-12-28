@@ -12,7 +12,8 @@ from AI.scripts.train_windows import FW, validation
 from AI.scripts.verify_windows import exported_state
 from AI.preprocessing.adc_clipping import correct_filtered
 from AI.preprocessing.window_features import CONTEXT
-from AI.models.window_model import scores
+# from AI.models.window_model import scores
+from AI.models.adaptive import scores, classify
 
 
 def check(lib):
@@ -65,10 +66,16 @@ def check(lib):
     assert lib.ecg_correct_prefix(prefix,raw,310) < 0
     print('64 corrected prefix comparisons and rejection limits passed',flush=True)
     x,rows=validation()
-    feat,marks=with_context(x,rows)
-    pred=scores(feat,exported_state())
-    labels=predict(rows,pred,marks)
-    f=np.zeros(119,'f')
+    # feat,marks=with_context(x,rows)
+    # pred=scores(feat,exported_state())
+    # labels=predict(rows,pred,marks)
+    # f=np.zeros(119,'f')
+    feat,marks=with_context(x,rows,adaptive=True)
+    state=exported_state()
+    pred=scores(feat,state)
+    labels=classify(feat,pred,state,np.array([r["record"] for r in rows]),
+                    np.array([r["start_sec"] for r in rows]),np.array([len(m)>=4 for m in marks]))
+    f=np.zeros(129,'f')
     positions=np.zeros(50,np.int32)
     result=Result()
     worst=0
@@ -90,7 +97,8 @@ def check(lib):
         if (not ok or n!=len(marks[i]) or not np.array_equal(positions[:n],marks[i])
                 or not np.allclose(f,feat[i],atol=2e-4,rtol=1e-5)
                 or result.peaks!=n or labels[i]!=result.label or not error<=2e-4):
-            bad.append((i,n,marks[i],positions[:n].copy(),error))
+            # bad.append((i,n,marks[i],positions[:n].copy(),error))
+            bad.append((i,n,marks[i],positions[:n].copy(),error,np.argmax(abs(feat[i]-f)),max(abs(feat[i]-f))))
     print('Windows',len(x),'mismatches',len(bad),'max score error',worst,bad[:3])
     assert not bad
     y=np.array([r['label'] for r in rows])

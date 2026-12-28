@@ -16,9 +16,13 @@ GROUPS = ['201 116 101 115 212 108','210 209 119 123 117 105 104',
 EPOCHS = [(30,11),(17,19),(2,15),(14,14),(9,5)]
 
 
-def with_context(x, rows):
+# def with_context(x, rows):
+def with_context(x, rows, *, adaptive=False):
+    from AI.preprocessing.adaptive_features import features as adaptive_features
+    extract = adaptive_features if adaptive else extraction
     marks = [None]*len(x)
-    features = np.empty((len(x),119),np.float32)
+    # features = np.empty((len(x),119),np.float32)
+    features = np.empty((len(x),129 if adaptive else 119),np.float32)
     keys = {(r['record'],r['start_sec']):i for i,r in enumerate(rows)}
     sides = {}
     for i,r in enumerate(rows):
@@ -27,7 +31,8 @@ def with_context(x, rows):
     for (left,right),batch in sides.items():
         ix,prev,nxt = map(list, zip(*batch))
         peaks = []
-        features[ix] = extraction(x[ix],peaks,
+        # features[ix] = extraction(x[ix],peaks,
+        features[ix] = extract(x[ix],peaks,
             left=x[prev,-CONTEXT:,0] if left else None,
             right=x[nxt,:CONTEXT,0] if right else None)
         for i,p in zip(ix,peaks):

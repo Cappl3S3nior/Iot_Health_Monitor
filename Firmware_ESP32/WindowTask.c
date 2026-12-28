@@ -69,6 +69,7 @@ static bool inferenceEnabled;
 // static uint32_t progress, gaps, leads, rails, flats, nonfinite, buffersBusy, streamDrops;
 static uint32_t progress, gaps, leads, adcZero, adcMax, flats, nonfinite, buffersBusy, streamDrops;
 static uint32_t rejectedWindows, queuedPredictions, skippedPredictions;
+static uint32_t interruptedWindows;
 
 static void readEcg(void *arg) {
     (void)arg;
@@ -90,7 +91,10 @@ static void sampleTick(void *arg) {
 
 bool WindowTask_StartAcquisition(bool enableInference) {
     inferenceEnabled = enableInference;
-    liveSamples = xQueueCreate(160, sizeof(ECGSample));
+    // liveSamples = xQueueCreate(160, sizeof(ECGSample));
+    // Allow 2.56 s for a busy main loop, independently of the AI window.
+    liveSamples = xQueueCreate(640, sizeof(ECGSample));
+    if (!liveSamples) liveSamples = xQueueCreate(160, sizeof(ECGSample));
     if (!liveSamples) return false;
     const esp_timer_create_args_t config = {
         .callback = sampleTick,
@@ -119,6 +123,8 @@ void WindowTask_GetStatus(ECGWindowStatus *status) {
         .boot_id = session,
         .buffer_samples = __atomic_load_n(&progress, __ATOMIC_RELAXED),
         .window_samples = ECG_WINDOW,
+        .completed = __atomic_load_n(&seq, __ATOMIC_RELAXED),
+        .interrupted = __atomic_load_n(&interruptedWindows, __ATOMIC_RELAXED),
         .gaps = __atomic_load_n(&gaps, __ATOMIC_RELAXED),
         .leads = __atomic_load_n(&leads, __ATOMIC_RELAXED),
         .adc_zero = __atomic_load_n(&adcZero, __ATOMIC_RELAXED),
@@ -275,7 +281,9 @@ static void worker(void *arg) {
         if(ok){
             int i=frame->fixture;
             int matches=i<0 || (fabsf(result.af-ecg_reference[i][0])<.0002f &&
-                               fabsf(result.ect-ecg_reference[i][1])<.0002f);
+                               // fabsf(result.ect-ecg_reference[i][1])<.0002f);
+                               fabsf(result.ect-ecg_reference[i][1])<.0002f &&
+                               result.label==ecg_expected[i]);
             int sent=BackendWiFi_SendWindow(session,frame->seq,frame->end_ms,
                     // frame->x,&result,duration,i,matches);
                     frame->x,&result,duration,i,matches,i < 0 ? &report : NULL);
@@ -301,6 +309,7 @@ static void worker(void *arg) {
     }
 }
 bool WindowTask_Begin(void) {
+    printf("[AI] Model %s, PA3+ Adaptive, history=%d\n",ecg_model_id,ECG_HISTORY);
     session=esp_random();
     available=xQueueCreate(2,sizeof(Frame *));
     // pending=xQueueCreate(2,sizeof(Frame *));
@@ -327,7 +336,8 @@ static void enqueueFrame(Frame *frame) {
 
 static void finish(int fixture) {
     current->epoch=epoch;
-    current->seq=++seq;
+    // current->seq=++seq;
+    current->seq=__atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
     current->end_ms=now_ms();
     current->fixture=fixture;
     // if(xQueueSend(pending,&current,0)==pdTRUE) current=NULL;
@@ -415,6 +425,8 @@ void WindowTask_Push(const ECGSample *s) {
         // if(gap) gaps++;
         // if(used || gap) printf("[AI] reset n=%u gaps=%lu off=%u raw=%u\n",
         //     used,(unsigned long)gaps,(unsigned)s->leadsOff,(unsigned)s->raw);
+        // Count the discarded partial window only once.
+        if (used) __atomic_add_fetch(&interruptedWindows, 1, __ATOMIC_RELAXED);
         if (gap) __atomic_add_fetch(&gaps, 1, __ATOMIC_RELAXED);
         if (s->leadsOff) __atomic_add_fetch(&leads, 1, __ATOMIC_RELAXED);
         // if (rail) __atomic_add_fetch(&rails, 1, __ATOMIC_RELAXED);
