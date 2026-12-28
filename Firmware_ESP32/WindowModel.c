@@ -5,11 +5,16 @@
 #include <string.h>
 
 #define N ECG_WINDOW
-#define K 50
+// #define K 50
+#define K 64
+#define SPAN (N+2*ECG_CONTEXT)
+static int span, origin, featureBeats;
 #define PAD 15
 #define Q 31
-static float z[N];
-static double filtered[N+2*PAD], energy[N];
+// static float z[N];
+// static double filtered[N+2*PAD], energy[N];
+static float z[SPAN];
+static double filtered[SPAN+2*PAD], energy[SPAN];
 static union {
     float sorted[N];
     double qrs[K][Q];
@@ -69,7 +74,8 @@ static void bandpass(int reverse) {
          -1.1795445414204402,.5099827327512428,.6993317119246296,-.32578889428561564},
         {1,-2,1,-1.8115528060710313,.838125964066194,-.7623054177994628,.7623054177994625}
     };
-    int len=N+2*PAD;
+    // int len=N+2*PAD;
+    int len=span+2*PAD;
     double first=filtered[reverse?len-1:0];
     for(int section=0;section<2;section++){
         const double *b=sos[section];
@@ -82,14 +88,16 @@ static void bandpass(int reverse) {
         }
     }
 }
-static int reflect(int i) {return i<0?-1-i:i>=N?2*N-1-i:i;}
+// static int reflect(int i) {return i<0?-1-i:i>=N?2*N-1-i:i;}
+static int reflect(int i) {return i<0?-1-i:i>=span?2*span-1-i:i;}
 
 // Resolve distance in descending height order before applying prominence.
 static int locate(int *dst,double height,double prominence) {
     int chosen[K],n=0,total=0;
     for(;;){
         int best=-1;
-        for(int i=1;i<N-1;i++){
+        // for(int i=1;i<N-1;i++){
+        for(int i=1;i<span-1;i++){
             if(energy[i]<height || energy[i]<=energy[i-1] || energy[i]<energy[i+1]) continue;
             if(best>=0 && energy[i]<energy[best]) continue;
             int ok=1;
@@ -100,7 +108,8 @@ static int locate(int *dst,double height,double prominence) {
         chosen[n++]=best;
         double h=energy[best],left=h,right=h;
         for(int j=best-1;j>=0 && energy[j]<=h;j--) left=fmin(left,energy[j]);
-        for(int j=best+1;j<N && energy[j]<=h;j++) right=fmin(right,energy[j]);
+        // for(int j=best+1;j<N && energy[j]<=h;j++) right=fmin(right,energy[j]);
+        for(int j=best+1;j<span && energy[j]<=h;j++) right=fmin(right,energy[j]);
         if(h-fmax(left,right)>=prominence){
             int j=total++;
             while(j>0 && dst[j-1]>best){dst[j]=dst[j-1];j--;}
@@ -109,7 +118,10 @@ static int locate(int *dst,double height,double prominence) {
     }
     return total;
 }
-static int detect(const float *x) {
+// static int detect(const float *x) {
+static int detect(const float *x,const float *left,const float *right,int *positions) {
+    origin=left?ECG_CONTEXT:0;
+    span=origin+N+(right?ECG_CONTEXT:0);
     double m=0,v=0;
     for(int i=0;i<N;i++){
         if(!isfinite(x[i])) return 0;
@@ -119,18 +131,27 @@ static int detect(const float *x) {
     for(int i=0;i<N;i++) v+=(x[i]-m)*(x[i]-m);
     v=sqrt(v/N);
     if(v<1e-8) return 0;
-    for(int i=0;i<N;i++) filtered[PAD+i]=z[i]=(float)((x[i]-m)/v);
+    // for(int i=0;i<N;i++) filtered[PAD+i]=z[i]=(float)((x[i]-m)/v);
+    for(int i=0;i<span;i++){
+        float a=i<origin?left[i]:i<origin+N?x[i-origin]:right[i-origin-N];
+        if(!isfinite(a)) return 0;
+        filtered[PAD+i]=z[i]=(float)((a-m)/v);
+    }
     for(int i=1;i<=PAD;i++){
         filtered[PAD-i]=2*z[0]-z[i];
-        filtered[PAD+N-1+i]=2*z[N-1]-z[N-1-i];
+        // filtered[PAD+N-1+i]=2*z[N-1]-z[N-1-i];
+        filtered[PAD+span-1+i]=2*z[span-1]-z[span-1-i];
     }
     bandpass(0); bandpass(1);
     double sum=0;
     for(int i=-10;i<10;i++){
         double u=filtered[PAD+reflect(i)]; sum+=u*u;
     }
-    for(int i=0;i<N;i++){
-        energy[i]=sum/20; work.sorted[i]=(float)energy[i];
+    // for(int i=0;i<N;i++){
+        // energy[i]=sum/20; work.sorted[i]=(float)energy[i];
+    for(int i=0;i<span;i++){
+        energy[i]=sum/20;
+        if(i>=origin && i<origin+N) work.sorted[i-origin]=(float)energy[i];
         double a=filtered[PAD+reflect(i-10)],b=filtered[PAD+reflect(i+10)];
         sum+=b*b-a*a;
     }
@@ -158,10 +179,82 @@ static int detect(const float *x) {
     }
     for(int i=0;i<n;i++){
         int a=peaks[i],best=a>16?a-16:0;
-        for(int j=best+1;j<=a+16 && j<N;j++) if(fabs(z[j])>fabs(z[best])) best=j;
+        // for(int j=best+1;j<=a+16 && j<N;j++) if(fabs(z[j])>fabs(z[best])) best=j;
+        for(int j=best+1;j<=a+16 && j<span;j++) if(fabs(z[j])>fabs(z[best])) best=j;
+        // peaks[i]=best;
+    // }
+    // return n;
         peaks[i]=best;
     }
-    return n;
+    int lo=0,hi=n;
+    while(lo<n && peaks[lo]<origin) ++lo;
+    while(hi>lo && peaks[hi-1]>=origin+N) --hi;
+    const int count=hi-lo;
+    if(count>50) return 0;
+    if(positions) for(int i=0;i<count;++i) positions[i]=peaks[lo+i]-origin;
+    // Context contributes an RR pair only around a short-long central beat.
+    if(count>=4 && count<49 && (left || right)){
+        double gaps[K];
+        for(int i=0;i<count-1;i++) gaps[i]=peaks[lo+i+1]-peaks[lo+i];
+        double mrr=median(gaps,count-1);
+        if(lo>0 && peaks[lo]-origin<125 && peaks[lo]-peaks[lo-1]<.90*mrr &&
+           peaks[lo+1]-peaks[lo]>1.06*mrr) --lo;
+        if(hi<n && origin+N-peaks[hi-1]<=125 && peaks[hi-1]-peaks[hi-2]<.90*mrr &&
+           peaks[hi]-peaks[hi-1]>1.06*mrr) ++hi;
+    }
+    featureBeats=hi-lo;
+    memmove(peaks,peaks+lo,featureBeats*sizeof(*peaks));
+    return count;
+}
+
+// Raw ADC and filtered signal share the same acquisition indices. Allow
+// +/-40 ms for the filter delay and peak localization. Proximity is only
+// descriptive, especially when clipping itself distorts the detected peaks.
+void ecg_analyze_clipping(const float *samples, const uint16_t *raw, ECGClipReport *report) {
+    ecg_analyze_context(samples,NULL,NULL,raw,report);
+}
+
+void ecg_analyze_context(const float *samples, const float *left, const float *right,
+                         const uint16_t *raw, ECGClipReport *report) {
+    ECGClipReport r = {0};
+    unsigned run = 0, clean = 0;
+    int nearby[K] = {0};
+    for (int i = 0; i < N; ++i) {
+        if (raw[i] == 0 || raw[i] >= 4095) {
+            if (raw[i] == 0) ++r.adc_zero;
+            else ++r.adc_max;
+            if (run == 0) ++r.runs;
+            if (++run > r.longest_run) r.longest_run = run;
+            if (run == (unsigned)i + 1) r.prefix = run;
+            clean = 0;
+        } else {
+            if (run == 1) ++r.singletons;
+            run = 0;
+            if (++clean > r.longest_clean) r.longest_clean = clean;
+        }
+    }
+    r.suffix = run;
+    if (run == 1) ++r.singletons;
+
+    // Use the model's detector on this worker only. Never update ECGHistory.
+    // const int n = detect(samples);
+    int central[K];
+    const int n = detect(samples,left,right,central);
+    r.r_peaks = (unsigned)n;
+    for (int i = 0; i < N; ++i) {
+        if (raw[i] != 0 && raw[i] < 4095) continue;
+        int hit = 0;
+        for (int p = 0; p < n; ++p) {
+            // if (abs(peaks[p] - i) <= ECG_CLIP_RADIUS) {
+            if (abs(central[p] - i) <= ECG_CLIP_RADIUS) {
+                nearby[p] = 1;
+                hit = 1;
+            }
+        }
+        r.clipped_near_r += hit;
+    }
+    for (int p = 0; p < n; ++p) r.r_near_clip += nearby[p];
+    *report = r;
 }
 
 // r is in seconds, s is normalized by the median RR. Replacing adjacent
@@ -207,8 +300,16 @@ static double dot(const double *x,const double *y) {
     return v;
 }
 int ecg_features(const float *signal,float *f) {
-    int beats=detect(signal);
-    if(beats<4) return 0;
+    return ecg_features_context(signal,NULL,NULL,f,NULL);
+}
+
+int ecg_features_context(const float *signal,const float *left,const float *right,
+                         float *f,int *positions) {
+    // int beats=detect(signal);
+    // if(beats<4) return 0;
+    int count=detect(signal,left,right,positions);
+    if(count<4) return 0;
+    int beats=featureBeats;
     int n=beats-1,l=n-1,p=0;
     double r[K],s[K],d[K],shorter[K],delta[K],step[K],neg[K],ab[K],two[K],skip[K],res[K];
     for(int i=0;i<n;i++) r[i]=(float)((peaks[i+1]-peaks[i])/250.);
@@ -255,7 +356,8 @@ int ecg_features(const float *signal,float *f) {
     // Median template of 31 samples centered on each detected R peak.
     double (*q)[Q]=work.qrs,tm[Q],column[K],dist[K+1]={0};
     for(int i=0;i<beats;i++){
-        for(int j=0;j<Q;j++) q[i][j]=z[(int)clip(peaks[i]+j-15,0,N-1)];
+        // for(int j=0;j<Q;j++) q[i][j]=z[(int)clip(peaks[i]+j-15,0,N-1)];
+        for(int j=0;j<Q;j++) q[i][j]=z[(int)clip(peaks[i]+j-15,0,span-1)];
         double mean=avg(q[i],Q);
         for(int j=0;j<Q;j++) q[i][j]-=mean;
         double norm=fmax(1e-6,sqrt(dot(q[i],q[i])));
@@ -301,7 +403,8 @@ int ecg_features(const float *signal,float *f) {
         const int take[]={0,2,10,11,16,18,19,20};
         for(int i=0;i<8;i++) f[111+i]=tmp[take[i]];
     } else memset(f+103,0,16*sizeof(float));
-    return beats;
+    // return beats;
+    return count;
 }
 
 static const float *dense(const float *w,const float *x,int inputs,float *y,int outputs) {
@@ -340,9 +443,15 @@ int ecg_decide(ECGHistory *h,float af,float ect) {
     return label;
 }
 int ecg_infer(const float *x,ECGHistory *history,ECGDecision *out) {
+    return ecg_infer_context(x,NULL,NULL,history,out);
+}
+
+int ecg_infer_context(const float *x,const float *left,const float *right,
+                      ECGHistory *history,ECGDecision *out) {
     float features[119];
     *out=(ECGDecision){.label=-1};
-    out->peaks=ecg_features(x,features);
+    // out->peaks=ecg_features(x,features);
+    out->peaks=ecg_features_context(x,left,right,features,NULL);
     if(!out->peaks){ history->count=0; return 0; }
     out->af=model(ecg_weights,features,119);
     out->ect=model(ecg_weights+4623,features,61);

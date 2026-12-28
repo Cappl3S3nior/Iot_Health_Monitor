@@ -25,9 +25,13 @@ void BackendWiFi_Loop(const Telemetry *values);
 
 // Gọi đúng một lần cho mỗi mẫu ECG mới đọc từ AD8232.
 void BackendWiFi_AddECG(const ECGSample *sample);
+void BackendWiFi_SendClipping(uint32_t session, uint32_t seq, int64_t endMs,
+    // uint32_t dropped, const ECGClipReport *report);
+    uint32_t dropped, const ECGClipReport *report, bool rejected);
 bool BackendWiFi_SendWindow(uint32_t session, uint32_t seq, int64_t endMs,
     const float *signal, const ECGDecision *result, unsigned durationUs,
-    int fixture, bool matches);
+    // int fixture, bool matches);
+    int fixture, bool matches, const ECGClipReport *clip);
 
 #ifdef __cplusplus
 }

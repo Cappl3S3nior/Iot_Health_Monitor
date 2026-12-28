@@ -1,5 +1,6 @@
 #include "BackendWiFi.h"
 #include "WindowWeights.h"
+#include "WindowTask.h"
 #include <mbedtls/base64.h>
 
 #include <Arduino.h>
@@ -245,14 +246,32 @@ static void sendTelemetry(const Telemetry *values)
     // Giữ BPM bằng số 0 trong JSON khi không có ngón tay.
     const char *heartRate = values->heartRate == 0.0f ? "0" : measurement(values->heartRate, hr);
     // Chưa có phép đo chất lượng tín hiệu và pin, giữ đủ hai khóa với giá trị null.
-    char json[384];
+    // char json[384];
+    ECGWindowStatus ai;
+    WindowTask_GetStatus(&ai);
+    // char json[768];
+    char json[896];
     const int length = snprintf(json, sizeof(json),
         "{\"device_code\":\"" DEVICE_CODE "\",\"timestamp\":\"%s\","
         "\"heart_rate\":%s,\"spo2\":%s,\"systolic_bp\":%s,\"diastolic_bp\":%s,"
-        "\"body_temp\":%s,\"ecg_value\":%s,\"signal_quality\":null,\"battery_level\":null}",
+        // "\"body_temp\":%s,\"ecg_value\":%s,\"signal_quality\":null,\"battery_level\":null}",
+        "\"body_temp\":%s,\"ecg_value\":%s,\"signal_quality\":null,\"battery_level\":null,"
+        "\"ai_status\":{\"boot_id\":%lu,\"buffer_samples\":%lu,\"window_samples\":%lu,"
+        "\"gaps\":%lu,\"leads\":%lu,\"adc_zero\":%lu,\"adc_max\":%lu,\"flat\":%lu,"
+        "\"invalid\":%lu,\"busy\":%lu,\"stream_drop\":%lu,\"rejected\":%lu,"
+        "\"clip_rejected\":%lu,"
+        "\"queued\":%lu,\"skipped\":%lu,\"acquiring\":%s,\"inference_enabled\":%s}}",
         timestamp, heartRate, measurement(values->spo2, oxygen),
         measurement(values->systolicBP, sbp), measurement(values->diastolicBP, dbp),
-        measurement(values->bodyTemp, temp), validEcg ? ecg : "null");
+        // measurement(values->bodyTemp, temp), validEcg ? ecg : "null");
+        measurement(values->bodyTemp, temp), validEcg ? ecg : "null",
+        (unsigned long)ai.boot_id, (unsigned long)ai.buffer_samples, (unsigned long)ai.window_samples,
+        (unsigned long)ai.gaps, (unsigned long)ai.leads, (unsigned long)ai.adc_zero,
+        (unsigned long)ai.adc_max, (unsigned long)ai.flat, (unsigned long)ai.invalid,
+        (unsigned long)ai.busy, (unsigned long)ai.stream_drop, (unsigned long)ai.rejected,
+        (unsigned long)ai.clip_rejected,
+        (unsigned long)ai.queued, (unsigned long)ai.skipped,
+        ai.acquiring ? "true" : "false", ai.inference_enabled ? "true" : "false");
     if (length > 0 && (size_t)length < sizeof(json)) {
         publish(TELEMETRY_TOPIC, json);
     }
@@ -300,22 +319,61 @@ void BackendWiFi_Loop(const Telemetry *values)
     }
 }
 
+// A diagnostic packet never enters the prediction or telemetry topics.
+void BackendWiFi_SendClipping(uint32_t session, uint32_t seq, int64_t endMs,
+    // uint32_t dropped, const ECGClipReport *r)
+    uint32_t dropped, const ECGClipReport *r, bool rejected)
+{
+    if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE) || endMs < 1704067200000LL) return;
+    char json[640];
+    const int n = snprintf(json, sizeof(json),
+        "{\"device_code\":\"" DEVICE_CODE "\",\"boot_id\":%lu,\"seq\":%lu,"
+        "\"end_ms\":%lld,\"sampling_rate\":%u,\"samples\":%u,\"dropped\":%lu,"
+        "\"clip_rejected\":%s,"
+        "\"adc_zero\":%u,\"adc_max\":%u,\"runs\":%u,\"singletons\":%u,"
+        "\"longest_run\":%u,\"longest_clean\":%u,\"prefix\":%u,\"suffix\":%u,"
+        "\"r_peaks\":%u,\"radius_samples\":%u,\"r_near_clip\":%u,\"clipped_near_r\":%u}",
+        (unsigned long)session, (unsigned long)seq, (long long)endMs,
+        (unsigned)ECG_SAMPLE_RATE_HZ, (unsigned)ECG_WINDOW, (unsigned long)dropped,
+        rejected ? "true" : "false",
+        r->adc_zero, r->adc_max, r->runs, r->singletons,
+        r->longest_run, r->longest_clean, r->prefix, r->suffix,
+        r->r_peaks, (unsigned)ECG_CLIP_RADIUS, r->r_near_clip, r->clipped_near_r);
+    if (n > 0 && (size_t)n < sizeof(json)) {
+        publish("healthcare/" DEVICE_CODE "/clipping", json);
+    }
+}
+
 // Called only by the AI worker. A QoS 1 frame contains the exact little-endian
 // float32 samples fed into the model, independent of the live 50-sample packets.
 bool BackendWiFi_SendWindow(uint32_t session, uint32_t seq, int64_t endMs,
-    const float *signal, const ECGDecision *r, unsigned durationUs, int fixture, bool matches)
+    // const float *signal, const ECGDecision *r, unsigned durationUs, int fixture, bool matches)
+    const float *signal, const ECGDecision *r, unsigned durationUs, int fixture, bool matches,
+    const ECGClipReport *clip)
 {
     if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE) || endMs < 1704067200000LL) return false;
     static char packet[14000];
+    char quality[192] = "";
+    if (fixture < 0) {
+        if (!clip) return false;
+        const int size = snprintf(quality, sizeof(quality),
+            "\"clipping\":{\"adc_max\":%u,\"longest_run\":%u,\"clipped_near_r\":%u,"
+            "\"r_near_clip\":%u,\"radius_samples\":%u},",
+            clip->adc_max, clip->longest_run, clip->clipped_near_r,
+            clip->r_near_clip, (unsigned)ECG_CLIP_RADIUS);
+        if (size <= 0 || (size_t)size >= sizeof(quality)) return false;
+    }
     static const char *labels[] = {"Normal", "AFib", "Premature"};
     const int n = snprintf(packet, sizeof(packet),
         "{\"device_code\":\"" DEVICE_CODE "\",\"window_id\":\"%08lx-%lu\","
         "\"end_ms\":%lld,\"model\":\"%s\",\"label\":\"%s\","
         "\"af\":%.9g,\"ect\":%.9g,\"peaks\":%d,\"duration_us\":%u,"
-        "\"fixture\":%d,\"verified\":%s,\"samples_f32\":\"",
+        // "\"fixture\":%d,\"verified\":%s,\"samples_f32\":\"",
+        "\"fixture\":%d,\"verified\":%s,%s\"samples_f32\":\"",
         (unsigned long)session, (unsigned long)seq, (long long)endMs,
         ecg_model_id, labels[r->label], r->af, r->ect, r->peaks, durationUs,
-        fixture, fixture < 0 ? "null" : matches ? "true" : "false");
+        // fixture, fixture < 0 ? "null" : matches ? "true" : "false");
+        fixture, fixture < 0 ? "null" : matches ? "true" : "false", quality);
     if (n <= 0 || (size_t)n >= sizeof(packet)-3) return false;
     size_t bytes = 0;
     if (mbedtls_base64_encode((unsigned char*)packet+n, sizeof(packet)-n-3,
