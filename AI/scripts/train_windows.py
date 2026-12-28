@@ -1,4 +1,5 @@
-"""Train on the project's train split and export the two MLPs. Never open test records."""
+# """Train on the project's train split and export the two MLPs. Never open test records."""
+"""Legacy dual-v1 helpers. The command line now trains PA3+ Adaptive."""
 
 import argparse
 from pathlib import Path
@@ -12,7 +13,9 @@ from AI.models.window_model import network, transform, scores, decide, LABELS
 from AI.preprocessing.window_features import extraction
 
 ROOT = Path(__file__).resolve().parents[2]
+# CHECKPOINT = ROOT / "AI/models/windows.pt"
 CHECKPOINT = ROOT / "AI/models/windows.pt"
+LEGACY = ROOT / "AI/models/legacy"
 FW = ROOT / "Firmware_ESP32"
 
 
@@ -192,12 +195,17 @@ def export(state, x, rows, marks):
         text += f"{{{a:.9e}f,{e:.9e}f}},\n"
     text += "};\n"
     state["version"] = version
-    torch.save(state, CHECKPOINT)
-    (FW / "WindowWeights.c").write_text(text, encoding="ascii")
+    # torch.save(state, CHECKPOINT)
+    # (FW / "WindowWeights.c").write_text(text, encoding="ascii")
+    # raise RuntimeError("Legacy export disabled. Use python -m AI.scripts.train_adaptive")
+    # Legacy exports are isolated from both the archived baseline and firmware.
+    torch.save(state, LEGACY / "retrained.pt")
+    (LEGACY / "retrained.c").write_text(text, encoding="ascii")
     print("Exported", version, "replay scores", expected, flush=True)
 
 
-def main():
+# def main():
+def legacy_main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -216,6 +224,15 @@ def main():
     }
     evaluate(scores(V, state), vr, marks)
     export(state, vx, vr, marks)
+
+
+# if __name__ == "__main__":
+    # # main()
+    # from AI.scripts.train_adaptive import main as adaptive_main
+    # adaptive_main()
+def main():
+    from AI.scripts.train_adaptive import main as adaptive_main
+    adaptive_main()
 
 
 if __name__ == "__main__":
