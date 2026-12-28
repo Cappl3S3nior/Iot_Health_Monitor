@@ -13,6 +13,17 @@ from app.services.device_service import get_or_create_device
 LABELS = ("Normal", "AFib", "Premature")
 
 
+class WindowClipping(BaseModel):
+    """Experimental Live policy for 2500 ADC samples at 250 Hz."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    adc_max: int = Field(ge=0, le=87)
+    longest_run: int = Field(ge=0, le=8)
+    clipped_near_r: int = Field(ge=0, le=87)
+    r_near_clip: int = Field(ge=0, le=50)
+    radius_samples: int = Field(ge=10, le=10)
+
+
 class WindowPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     device_code: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,50}$")
@@ -26,6 +37,8 @@ class WindowPayload(BaseModel):
     duration_us: int = Field(ge=0, le=60000000)
     fixture: int = Field(ge=-1, le=2)
     verified: bool | None
+    # Missing on older firmware and Replay. Unknown quality must stay unknown.
+    clipping: WindowClipping | None = None
     samples_f32: str = Field(min_length=13336, max_length=13336)
 
     @model_validator(mode="after")
@@ -34,6 +47,18 @@ class WindowPayload(BaseModel):
             raise ValueError(
                 "Replay requires a verification result. Live data cannot have one."
             )
+        c = self.clipping
+        if c is not None:
+            if self.fixture != -1:
+                raise ValueError("Replay cannot include ADC clipping statistics")
+            if (
+                c.longest_run > c.adc_max
+                or bool(c.longest_run) != bool(c.adc_max)
+                or c.clipped_near_r > c.adc_max
+                or c.r_near_clip > self.peaks
+                or bool(c.r_near_clip) != bool(c.clipped_near_r)
+            ):
+                raise ValueError("Inconsistent clipping statistics")
         raw = base64.b64decode(self.samples_f32, validate=True)
         if len(raw) != 10000:
             raise ValueError("Expected 2500 float32 samples")

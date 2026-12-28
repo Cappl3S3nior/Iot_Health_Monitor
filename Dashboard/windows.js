@@ -25,6 +25,9 @@ const windowReview = (() => {
   let lastLivePacket = 0;
   let latestLivePrediction = 0;
   let liveStartedAt = 0;
+  let aiStatus = null;
+  let aiStatusAt = 0;
+  let aiChanges = [];
   byId("windowDevice").textContent = device;
 
   function draw() {
@@ -55,7 +58,8 @@ const windowReview = (() => {
     // const lo = Math.min(...samples), hi = Math.max(...samples);
     const { min: lo, max: hi, clipped } =
       ecgDisplayRange(samples, byId("predictionScale").value === "full", 1);
-    const scaleNote = clipped ? "Auto zoom · peaks clipped in view" : "Amplitude in ADC counts";
+    // const scaleNote = clipped ? "Auto zoom · peaks clipped in view" : "Amplitude in ADC counts";
+    const scaleNote = clipped ? "Auto zoom · peaks outside view" : "Amplitude in ADC counts";
     byId("windowId").textContent = active.window_id + "  /  " + active.model + "  /  " + scaleNote;
     ctx.save();
     ctx.beginPath();
@@ -83,10 +87,62 @@ const windowReview = (() => {
         ? "Receiving AD8232 ECG · Live predictions available"
         : now - reference < 15000
           ? "Receiving AD8232 ECG · Waiting for a complete 10-second window"
-          : "Receiving AD8232 ECG · No recent Live prediction. Check [AI] on Serial.";
+          // : "Receiving AD8232 ECG · No recent Live prediction. Check [AI] on Serial.";
+          : "Receiving AD8232 ECG · No recent Live prediction";
     } else {
       status.textContent = lastLivePacket ? "AD8232 stream paused or disconnected" : "";
     }
+  }
+
+  const aiReasons = {
+    gaps: "sampling gaps",
+    leads: "leads-off samples",
+    adc_zero: "ADC0 samples",
+    adc_max: "ADC4095 samples",
+    flat: "flat samples",
+    invalid: "invalid samples",
+    busy: "AI buffer busy",
+    stream_drop: "realtime samples dropped",
+    rejected: "invalid windows",
+    clip_rejected: "rejected for clipping",
+    skipped: "predictions not queued",
+  };
+
+  function renderAiStatus() {
+    const line = byId("liveAiStatus");
+    line.hidden = aiStatus === null;
+    if (!aiStatus) return;
+    if (Date.now() - aiStatusAt > 12000) {
+      line.textContent = "AI diagnostics out of date";
+      return;
+    }
+    if (!aiStatus.acquiring || !aiStatus.inference_enabled) {
+      line.textContent = aiStatus.acquiring ? "AI inference task unavailable" : "ECG acquisition unavailable";
+      return;
+    }
+    const totals = "Buffer " + aiStatus.buffer_samples + " / " + aiStatus.window_samples +
+      " · ADC0 " + aiStatus.adc_zero + " · ADC4095 " + aiStatus.adc_max +
+      " · Leads-off " + aiStatus.leads + " · Gaps " + aiStatus.gaps +
+      // " · Rejected " + aiStatus.rejected + " · Queued " + aiStatus.queued +
+      " · Rejected " + aiStatus.rejected +
+      (aiStatus.clip_rejected ? " (" + aiStatus.clip_rejected + " for clipping)" : "") +
+      " · Queued " + aiStatus.queued +
+      " · Skipped " + aiStatus.skipped;
+    line.textContent = aiChanges.length ? totals + " · Since last update: " + aiChanges.join(", ") : totals;
+  }
+
+  function noteAiStatus(deviceCode, status) {
+    if (deviceCode !== device) return;
+    aiChanges = [];
+    if (aiStatus && aiStatus.boot_id === status.boot_id) {
+      for (const [key, label] of Object.entries(aiReasons)) {
+        const added = status[key] - aiStatus[key];
+        if (added > 0) aiChanges.push("+" + added + " " + label);
+      }
+    }
+    aiStatus = status;
+    aiStatusAt = Date.now();
+    renderAiStatus();
   }
 
   function noteLivePacket(deviceCode) {
@@ -97,12 +153,42 @@ const windowReview = (() => {
     updateLiveStatus();
   }
 
+  function renderClipping(w) {
+    const line = byId("windowClipping");
+    const clip = w?.clipping;
+    line.replaceChildren();
+    line.hidden = w?.source !== "live";
+    line.toggleAttribute("data-clipped", Boolean(clip?.adc_max));
+    if (line.hidden) return;
+    if (!clip || !clip.adc_max) {
+      line.textContent = clip ? "No ADC clipping detected" : "ADC clipping data unavailable";
+      return;
+    }
+    const badge = document.createElement("strong");
+    badge.textContent = "CLIPPED";
+    const outside = clip.adc_max - clip.clipped_near_r;
+    const ms = 1000 / w.sampling_rate;
+    line.append(badge, " · " + clip.adc_max + " / 2,500 samples (" +
+      (clip.adc_max / 25).toFixed(2) + "%) · Longest run " + clip.longest_run +
+      // " samples (" + clip.longest_run * ms + " ms) · Near " + clip.r_near_clip +
+      (clip.longest_run === 1 ? " sample (" : " samples (") +
+      clip.longest_run * ms + " ms) · Near " + clip.r_near_clip +
+      " / " + w.peaks + " detected R peaks (±" + clip.radius_samples * ms + " ms)");
+    if (outside) {
+      const review = document.createElement("strong");
+      review.textContent = "Review · " + outside + (outside === 1 ? " sample" : " samples") +
+        " outside R-peak intervals";
+      line.append(document.createElement("br"), review);
+    }
+  }
+
   function render() {
     const source = byId("windowSource").value;
     const label = byId("windowClass").value;
     const filtered = [...rows.values()].sort((a, b) => b.end_ms - a.end_ms)
       .filter(w => (!source || source === w.source) && (!label || label === w.label));
     active = filtered.find(w => w.window_id === selected) || filtered[0];
+    renderClipping(active);
     const list = byId("windowList");
     const offset = list.scrollTop;
     list.replaceChildren();
@@ -117,6 +203,12 @@ const windowReview = (() => {
         const part = document.createElement("span");
         part.textContent = value;
         item.append(part);
+      }
+      if (w.source === "live" && w.clipping?.adc_max) {
+        const flag = document.createElement("strong");
+        flag.className = "clip-flag";
+        flag.textContent = "CLIPPED";
+        item.lastElementChild.append(flag);
       }
       item.onclick = () => { selected = w.window_id; render(); };
       list.append(item);
@@ -198,8 +290,10 @@ const windowReview = (() => {
   byId("windowSource").onchange = latest;
   byId("predictionScale").onchange = draw;
   setInterval(updateLiveStatus, 1000);
+  setInterval(renderAiStatus, 1000);
   new ResizeObserver(draw).observe(canvas);
   render();
   // return { ingest, reload };
-  return { ingest, reload, noteLivePacket };
+  // return { ingest, reload, noteLivePacket };
+  return { ingest, reload, noteLivePacket, noteAiStatus };
 })();

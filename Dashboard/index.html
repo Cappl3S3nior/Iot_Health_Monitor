@@ -6,8 +6,10 @@
         <title>IoT Health Monitor Dashboard</title>
         <!-- <link rel="stylesheet" href="style.css" /> -->
         <link rel="stylesheet" href="style.css?v=ecg-chart-size" />
-        <link rel="stylesheet" href="windows.css" />
-        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+        <!-- <link rel="stylesheet" href="windows.css" /> -->
+        <link rel="stylesheet" href="windows.css?v=clip-1" />
+        <!-- <script src="https://cdn.jsdelivr.net/npm/chart.js"></script> -->
+        <script src="vendor/chart-4.5.1.umd.min.js"></script>
     </head>
     <body>
         <div class="app">
@@ -100,11 +102,13 @@
                 <div class="window-content">
                     <div class="window-detail">
                         <p id="liveEcgStatus" class="ecg-status" role="status"></p>
+                        <p id="liveAiStatus" class="ecg-status" hidden></p>
                         <div class="window-info">
                             <strong id="windowLabel" aria-live="polite">Waiting for ECG</strong>
                             <span id="windowTime"></span>
                         </div>
                         <div id="windowSourceNote"></div>
+                        <div id="windowClipping" role="status" hidden></div>
                         <label class="ecg-scale">Scale
                             <select id="predictionScale">
                                 <option value="auto">Auto zoom</option>
@@ -198,8 +202,11 @@
             </section>
         </div>
 
-        <script src="windows.js"></script>
+        <!-- <script src="windows.js"></script> -->
+        <!-- <script src="windows.js?v=ai-status"></script> -->
+        <script src="windows.js?v=clip-1"></script>
         <!-- <script src="app.js"></script> -->
-        <script src="app.js?v=ecg-chart-size"></script>
+        <!-- <script src="app.js?v=ecg-chart-size"></script> -->
+        <script src="app.js?v=ai-status"></script>
     </body>
 </html>

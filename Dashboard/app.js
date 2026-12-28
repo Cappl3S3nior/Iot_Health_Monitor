@@ -349,6 +349,9 @@ function connectWebSocket() {
       if (msg.type === "prediction" && !streamPaused) windowReview.ingest(msg.data);
 
       if (msg.type === "telemetry") {
+        if (!streamPaused && msg.data?.ai_status) {
+          windowReview.noteAiStatus(msg.device_code, msg.data.ai_status);
+        }
         handleTelemetry(msg.data);
       } else if (msg.type === "ecg") {
         handleECG(msg.device_code, msg.data);

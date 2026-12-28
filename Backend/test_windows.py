@@ -77,6 +77,29 @@ class TestWindows(unittest.TestCase):
             self.assertEqual(rows[1], event["data"])
             self.assertEqual(get_windows("esp32_02", db), [])
 
+    def test_live_clipping(self):
+        clip = dict(adc_max=87, longest_run=8, clipped_near_r=86,
+                    r_near_clip=10, radius_samples=10)
+        live = dict(payload(), fixture=-1, verified=None, clipping=clip)
+        with self.sessions() as db:
+            event = save_window(db, TOPIC, live)
+            self.assertEqual(event["data"]["clipping"], clip)
+            self.assertEqual(get_windows("esp32_01", db)[0]["clipping"], clip)
+            self.assertIsNone(save_window(db, TOPIC, live))
+            for invalid in [
+                dict(adc_max=88), dict(longest_run=9), dict(longest_run=0),
+                dict(r_near_clip=12), dict(clipped_near_r=88),
+                dict(adc_max=False), dict(radius_samples=11), dict(r_near_clip=0),
+            ]:
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    save_window(db, TOPIC, dict(live, clipping=dict(clip, **invalid)))
+            with self.assertRaises(ValueError):
+                save_window(db, TOPIC, dict(payload(), clipping=clip))
+            clean = dict(adc_max=0, longest_run=0, clipped_near_r=0,
+                         r_near_clip=0, radius_samples=10)
+            event = save_window(db, TOPIC, dict(live, clipping=clean, window_id="01234567-2"))
+            self.assertEqual(event["data"]["clipping"], clean)
+
     def test_mqtt(self):
         client = unittest.mock.Mock()
         mqtt_client.on_connect(client, None, None, 0)

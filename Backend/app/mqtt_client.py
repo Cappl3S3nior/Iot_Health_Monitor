@@ -74,6 +74,9 @@ def on_message(client, userdata, msg):
                 },
             }
 
+            if payload.ai_status is not None:
+                ws_data["data"]["ai_status"] = payload.ai_status.model_dump()
+
             if loop_ref:
                 print("[MQTT] broadcasting telemetry...")
                 asyncio.run_coroutine_threadsafe(

@@ -1,7 +1,32 @@
 from datetime import datetime
-from typing import List, Optional
+# from typing import List, Optional
+from typing import Annotated, List, Optional
 
-from pydantic import BaseModel
+# from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+Counter = Annotated[int, Field(strict=True, ge=0, le=0xFFFFFFFF)]
+
+
+class ECGWindowStatus(BaseModel):
+    boot_id: Counter
+    buffer_samples: Counter
+    window_samples: Annotated[int, Field(strict=True, gt=0, le=10000)]
+    gaps: Counter
+    leads: Counter
+    adc_zero: Counter
+    adc_max: Counter
+    flat: Counter
+    invalid: Counter
+    busy: Counter
+    stream_drop: Counter
+    rejected: Counter
+    clip_rejected: Counter = 0
+    queued: Counter
+    skipped: Counter
+    acquiring: bool
+    inference_enabled: bool
 
 
 class TelemetryPayload(BaseModel):
@@ -15,6 +40,7 @@ class TelemetryPayload(BaseModel):
     ecg_value: Optional[float] = None
     signal_quality: Optional[float] = None
     battery_level: Optional[float] = None
+    ai_status: Optional[ECGWindowStatus] = None
 
 
 class ECGPayload(BaseModel):
