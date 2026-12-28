@@ -16,6 +16,7 @@ async def push_test_telemetry(payload: TestTelemetryPayload):
         "device_code": payload.device_code,
         "data": {
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "simulated": True,
             "heart_rate": payload.heart_rate,
             "spo2": payload.spo2,
             "systolic_bp": payload.systolic_bp,
@@ -39,6 +40,7 @@ async def push_test_ecg(payload: TestECGPayload):
         "data": {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "sampling_rate": payload.sampling_rate,
+            "simulated": True,
             **ecg_sample_fields(payload.samples),
         },
     }

@@ -94,6 +94,7 @@ function toggleStream() {
   streamPaused = !streamPaused;
   if (!streamPaused) windowReview.reload(API_BASE);
   if (!streamPaused) ecgStream = null;
+  pulseDisplay.clear(streamPaused ? "Đã tạm dừng" : "Chờ gói HR mới");
   el.streamBtn.textContent = streamPaused ? "RESUME" : "PAUSE";
   el.streamBtn.className = streamPaused ? "stream-btn paused" : "stream-btn";
   addLog(streamPaused ? "Realtime stream paused" : "Realtime stream resumed");
@@ -105,7 +106,8 @@ function formatNumber(v, digits = 1) {
 }
 
 function resetCardClasses(card) {
-  card.classList.remove("status-normal", "status-warning", "status-danger");
+  // card.classList.remove("status-normal", "status-warning", "status-danger");
+  card.classList.remove("status-normal", "status-warning", "status-danger", "status-missing");
 }
 
 function setCardStatus(card, status) {
@@ -123,14 +125,22 @@ function updateMetricCards(t) {
   el.batteryValue.textContent = t.battery_level ?? "--";
 
   // HR
-  if (t.heart_rate > thresholds.hrHigh || t.heart_rate < thresholds.hrLow) {
+  // if (t.heart_rate > thresholds.hrHigh || t.heart_rate < thresholds.hrLow) {
+  if (!(t.heart_rate>0)) {
+    // resetCardClasses(el.cardHr);
+    setCardStatus(el.cardHr, "status-missing");
+  } else if (t.heart_rate > thresholds.hrHigh || t.heart_rate < thresholds.hrLow) {
     setCardStatus(el.cardHr, "status-danger");
   } else {
     setCardStatus(el.cardHr, "status-normal");
   }
 
   // SpO2
-  if (t.spo2 < thresholds.spo2Low) {
+  // if (t.spo2 < thresholds.spo2Low) {
+  if (!(t.spo2>0)) {
+    // resetCardClasses(el.cardSpo2);
+    setCardStatus(el.cardSpo2, "status-missing");
+  } else if (t.spo2 < thresholds.spo2Low) {
     setCardStatus(el.cardSpo2, "status-danger");
   } else {
     setCardStatus(el.cardSpo2, "status-normal");
@@ -168,7 +178,8 @@ function buildLocalAlerts(t) {
     });
   }
 
-  if (t.heart_rate != null && t.heart_rate < thresholds.hrLow) {
+  // if (t.heart_rate != null && t.heart_rate < thresholds.hrLow) {
+  if (t.heart_rate > 0 && t.heart_rate < thresholds.hrLow) {
     arr.push({
       level: "warning",
       title: "Low Heart Rate",
@@ -176,7 +187,8 @@ function buildLocalAlerts(t) {
     });
   }
 
-  if (t.spo2 != null && t.spo2 < thresholds.spo2Low) {
+  // if (t.spo2 != null && t.spo2 < thresholds.spo2Low) {
+  if (t.spo2 > 0 && t.spo2 < thresholds.spo2Low) {
     arr.push({
       level: "danger",
       title: "Low SpO2",
@@ -269,8 +281,11 @@ function renderTelemetryTable() {
   });
 }
 
+// function handleTelemetry(data) {
+  // if (streamPaused) return;
 function handleTelemetry(data) {
-  if (streamPaused) return;
+  if (streamPaused || !pulseDisplay.receive(data)) return;
+  if(data.ai_status) windowReview.noteAiStatus(examPanel.device,data.ai_status);
 
   const row = {
     timestamp: data.timestamp || new Date().toLocaleTimeString(),
@@ -296,36 +311,249 @@ function handleTelemetry(data) {
   );
 }
 
+function resetRealtime() {
+  ecgSeries.length = 0;
+  ecgStream = null;
+  document.getElementById("realtimeInfo").textContent = "Đang chờ ECG · R ước tính và RR (ms)";
+  ecgMarks.showRhythm("streamRhythm",null);
+  if(ecgChart) {
+    ecgChart.data.datasets[0].data=[];
+    applyRealtimeScale();
+    ecgChart.update("none");
+  }
+}
+
 function handleECG(deviceCode, data) {
+  if (deviceCode !== examPanel.device) return;
   // if (!ecgChart) return;
   if (streamPaused) return;
   const { samples_mv: samples, sampling_rate: sampleRate, ecg_mv_estimated: estimated } = data;
   if (!Array.isArray(samples) || samples.length === 0) return;
   if (!Number.isInteger(sampleRate) || sampleRate <= 0) return;
-  windowReview.noteLivePacket(deviceCode);
+  // windowReview.noteLivePacket(deviceCode);
+  if (!data.simulated) windowReview.noteLivePacket(deviceCode);
   if (!ecgChart) return;
 
-  if (ecgStream?.deviceCode !== deviceCode || ecgStream?.sampleRate !== sampleRate ||
-      ecgStream?.estimated !== estimated) {
-    ecgSeries.length = 0;
-    ecgStream = { deviceCode, sampleRate, estimated };
+  // if (ecgStream?.deviceCode !== deviceCode || ecgStream?.sampleRate !== sampleRate ||
+      // ecgStream?.estimated !== estimated) {
+  // if(data.received_ms && Date.now()-data.received_ms > 1500) return;
+  // const end = Date.parse(data.timestamp);
+  // const span = samples.length*1000/sampleRate;
+  // const simulated = Boolean(data.simulated);
+  // const sameStream = ecgStream?.deviceCode===deviceCode && ecgStream.sampleRate===sampleRate &&
+    // ecgStream.estimated===estimated && ecgStream.simulated===simulated;
+  // // if (sameStream && Number.isFinite(end) && end<=ecgStream.end) return;
+  // if (sameStream && Number.isFinite(end) && end<=ecgStream.end &&
+      // (end===ecgStream.end || performance.now()-ecgStream.arrived<1500)) return;
+  // // Packet timestamps are publish times. Reset on discontinuities instead of drawing a false RR.
+  // if (!sameStream || !Number.isFinite(end) || Math.abs(end-ecgStream.end-span)>Math.max(90,span*.6)) {
+    // ecgSeries.length = 0;
+    // // ecgStream = { deviceCode, sampleRate, estimated };
+    // ecgStream = { deviceCode, sampleRate, estimated, simulated };
+  // }
+//
+  // for (const sample of samples) ecgSeries.push(sample);
+  // const windowSamples = ECG_WINDOW_SECONDS * sampleRate;
+  // if (ecgSeries.length > windowSamples) ecgSeries.splice(0, ecgSeries.length - windowSamples);
+//
+  // ecgStream.arrived = performance.now();
+  // ecgStream.end = end;
+  // ecgStream.peaks = ecgMarks.detect(ecgSeries,sampleRate);
+  // const p=ecgStream.peaks;
+  // const recent=p.length>=2 ? " · RR gần nhất "+((p.at(-1)-p.at(-2))*4)+" ms" : "";
+  // document.getElementById("realtimeInfo").textContent =
+    // (simulated ? "Mô phỏng · " : "") + (sampleRate===250 ?
+      // "R ước tính "+p.length+recent+" · RR (ms)"+(simulated?"":" · Vùng AI theo thời gian gói, xấp xỉ") :
+      // "Cần tín hiệu 250 Hz để đánh dấu R");
+  // // ecgChart.data.datasets[0].data = ecgSeries.map((y, i) => ({ x: i / sampleRate, y }));
+  // renderRealtime();
+// }
+//
+// function renderRealtime() {
+  // if(!ecgChart || !ecgStream) return;
+  // const {sampleRate,estimated}=ecgStream;
+  // ecgStream.display=ecgView(ecgSeries,document.getElementById("streamNotch").checked,sampleRate);
+  // ecgChart.data.datasets[0].data = ecgStream.display.map((y,i)=>({x:i/sampleRate,y}));
+  // ecgChart.options.scales.y.title.text = estimated ? "Amplitude (mV, estimated)" : "Amplitude (mV)";
+  // applyRealtimeScale();
+  // ecgChart.update("none");
+//
+  // // addLog(`ECG packet received (${samples.length} samples)`);
+// }
+  // if (data.received_ms && Date.now()-data.received_ms>1500) return;
+  const indexed=Number.isInteger(data.first_sample) && Number.isInteger(data.boot_id);
+  if(!indexed && data.received_ms && Date.now()-data.received_ms>1500) return;
+  const now=performance.now(), end=Date.parse(data.timestamp);
+  if(!Number.isFinite(end)) return;
+  const simulated=Boolean(data.simulated);
+  const span=samples.length*1000/sampleRate;
+  const same=ecgStream && ecgStream.deviceCode===deviceCode &&
+    // ecgStream.sampleRate===sampleRate && ecgStream.estimated===estimated && ecgStream.simulated===simulated;
+    ecgStream.sampleRate===sampleRate && ecgStream.estimated===estimated && ecgStream.simulated===simulated &&
+    ecgStream.indexed===indexed && (!indexed || ecgStream.boot===data.boot_id);
+  if(!same) {
+    ecgSeries.length=0;
+    ecgMarks.showRhythm("streamRhythm",null);
+    // ecgStream={deviceCode,sampleRate,estimated,simulated,queue:[],runs:[],display:[],
+    ecgStream={deviceCode,sampleRate,estimated,simulated,indexed,boot:data.boot_id,queue:[],runs:[],display:[],
+      latest:null,end:null,arrived:now,frame:0,analysis:0,shift:0,credit:0};
   }
+  const stream=ecgStream;
+  // if(!simulated) examPanel.checkClock(end,data.received_ms??Date.now());
+  if(!simulated) examPanel.checkClock(end,data.received_ms??Date.now(),data.exam_offset_ms);
+  const delta=end-stream.latest;
+  // if(stream.latest!==null && delta<=0 && (delta===0 || now-stream.arrived<1500)) return;
+  if(!indexed && stream.latest!==null && delta<=0 && (delta===0 || now-stream.arrived<1500)) return;
+  // Publish times can drift when the ESP32 flushes queued samples. Preserve
+  // visible history and mark uncertain intervals instead of joining two beats.
+  const limit=sampleRate*ECG_WINDOW_SECONDS;
+  // if(stream.latest!==null && (delta<0 || delta-span>Math.max(90,span*.6))) {
+  // if(stream.latest!==null && (stream.interrupted || delta<0 || delta-span>Math.max(90,span*.6))) {
+  if(indexed) {
+    // The acquisition counter wraps at 2^32. Network delay and NTP changes
+    // do not imply missing samples. Only a positive index gap creates a break.
+    const missing=stream.nextIndex==null ? 0 : (data.first_sample-stream.nextIndex)>>>0;
+    // if(missing>=0x80000000) return; // duplicate or old packet
+    if(missing>=0x80000000) {
+      // A delayed packet can repair its own empty slots while they remain
+      // visible or queued. Never overwrite any already received measurement.
+      const back=(stream.nextIndex-data.first_sample)>>>0;
+      if(back<samples.length || back>ecgSeries.length+stream.queue.length+samples.length) return;
+      const offset=ecgSeries.length+stream.queue.length-back;
+      let redraw=false;
+      samples.forEach((sample,i)=>{
+        const slot=offset+i;
+        if(slot<0) return;
+        if(slot<ecgSeries.length) {
+          if(ecgSeries[slot]===null) {
+            ecgSeries[slot]=sample;
+            redraw=true;
+          }
+        } else if(stream.queue[slot-ecgSeries.length]===null) {
+          stream.queue[slot-ecgSeries.length]=sample;
+        }
+      });
+      if(redraw) renderRealtime(true);
+      return;
+    }
+    if(missing) stream.queue.push(...Array(Math.min(limit,missing)).fill(null));
+    stream.nextIndex=(data.first_sample+samples.length)>>>0;
+    stream.interrupted=false;
+  } else if(stream.latest!==null && (stream.interrupted || delta<0 || delta-span>Math.max(90,span*.6))) {
+    stream.interrupted=false;
+    const gap=delta<0 ? 1 : Math.round((delta-span)*sampleRate/1000);
+    stream.queue.push(...Array(Math.min(limit,Math.max(1,gap))).fill(null));
+  }
+  stream.latest=end;
+  stream.arrived=now;
+  stream.queue.push(...samples);
+  // A suspended tab must not play back a long backlog when it becomes visible.
+  if(stream.queue.length>limit) stream.queue.splice(0,stream.queue.length-limit);
+  if(!stream.frame) {
+    // stream.tick=now+(simulated?0:220);
+    stream.tick=now+(simulated?0:320);
+    stream.frame=requestAnimationFrame(t=>playECG(stream,t));
+  }
+}
 
-  for (const sample of samples) ecgSeries.push(sample);
-  const windowSamples = ECG_WINDOW_SECONDS * sampleRate;
-  if (ecgSeries.length > windowSamples) ecgSeries.splice(0, ecgSeries.length - windowSamples);
+// Consume real samples at their nominal cadence. No interpolated samples or
+// synthetic flat lines. Catch up gradually after clustered WebSocket deliveries.
+function playECG(s,t) {
+  s.frame=0;
+  if(s!==ecgStream || streamPaused) return;
+  const rate=s.sampleRate;
+  // if(t-s.tick>=36) {
+  if(t-s.tick>=30) {
+    const buffered=s.queue.length/rate;
+    const speed=buffered>.65 ? 1.20 : buffered<.16 ? .94 : 1;
+    s.credit+=Math.min(100,t-s.tick)*speed*rate/1000;
+    s.tick=t;
+    let count=Math.floor(s.credit);
+    s.credit-=count;
+    if(buffered>1.3) count=Math.max(count,s.queue.length-Math.round(.4*rate));
+    if(s.simulated) count=s.queue.length;
+    const block=s.queue.splice(0,count);
+    ecgSeries.push(...block);
+    const drop=Math.max(0,ecgSeries.length-rate*ECG_WINDOW_SECONDS);
+    if(drop) ecgSeries.splice(0,drop);
+    s.end=s.latest-s.queue.length*1000/rate;
+    s.shift+=drop;
+    renderRealtime(t-s.analysis>=160 || block.includes(null) || !s.queue.length);
+  }
+  if(s.queue.length) s.frame=requestAnimationFrame(next=>playECG(s,next));
+}
 
-  ecgChart.data.datasets[0].data = ecgSeries.map((y, i) => ({ x: i / sampleRate, y }));
-  ecgChart.options.scales.y.title.text = estimated ? "Amplitude (mV, estimated)" : "Amplitude (mV)";
-  applyRealtimeScale();
+function prepareTrace(s,analyze) {
+  const notch=document.getElementById("streamNotch").checked;
+  const hasGap=ecgSeries.includes(null);
+  const runs=[];
+  s.display=hasGap ? Array(ecgSeries.length).fill(null) : ecgView(ecgSeries,notch,s.sampleRate);
+  let recent="";
+  for(let start=0;start<ecgSeries.length;) {
+    if(ecgSeries[start]===null) {start++;continue;}
+    let stop=ecgSeries.indexOf(null,start);
+    if(stop<0) stop=ecgSeries.length;
+    const raw=hasGap?ecgSeries.slice(start,stop):ecgSeries;
+    if(hasGap) ecgView(raw,notch,s.sampleRate).forEach((v,i)=>s.display[start+i]=v);
+    if(analyze) {
+      const p=ecgMarks.detect(raw,s.sampleRate);
+      // const labels=ecgMarks.suggest(raw,p);
+      // // Use the same device timestamps as the AI band. Never apply one
+      // // window's label to the entire rolling trace or a simulated signal.
+      // const segmentStart=s.end-(ecgSeries.length-start)*1000/s.sampleRate;
+      // const segmentEnd=segmentStart+raw.length*1000/s.sampleRate;
+      // const afib=s.simulated ? [] : Array.from(windowReview.liveIntervals()).filter(w=>
+        // w.label==="AFib" && w.start_ms<segmentEnd && w.end_ms>segmentStart);
+      // const labels=ecgMarks.suggest(raw,p,index=>{
+        // const time=segmentStart+index*1000/s.sampleRate;
+        // return afib.some(w=>w.start_ms<=time && time<w.end_ms) ? "AFib" : null;
+      // });
+      const labels=ecgMarks.suggest(raw,p);
+      runs.push({start,peaks:p,labels});
+      recent=p.length>=2 ? " · RR gần nhất "+((p.at(-1)-p.at(-2))*4)+" ms" : "";
+    }
+    start=stop+1;
+  }
+  if(!analyze) return;
+  s.runs=runs;
+  s.shift=0;
+  s.analysis=performance.now();
+  s.peaks=runs.flatMap(r=>r.peaks.map(i=>r.start+i));
+  const holes=hasGap ? ecgSeries.filter(v=>v===null).length : 0;
+  const rhythm=s.sampleRate!==250 ? {reason:"Cần tín hiệu 250 Hz"} :
+    hasGap ? {reason:"Có khoảng trống trong 10 giây"} :
+    ecgMarks.estimateRhythm(ecgSeries,s.peaks);
+  ecgMarks.showRhythm("streamRhythm",rhythm,
+    (s.simulated?"Mô phỏng · ":"")+"Ước tính ECG/RR · 10 s gần nhất");
+  document.getElementById("realtimeInfo").textContent=
+    (s.simulated?"Mô phỏng · ":"")+(s.sampleRate===250 ?
+      "R ước tính "+s.peaks.length+recent+" · RR (ms)"+(s.simulated?"":" · Vùng AI xấp xỉ") :
+      "Cần tín hiệu 250 Hz để đánh dấu R")+
+    // (hasGap?" · Khoảng trống do gián đoạn thời gian":"");
+    // (s.indexed ? " · "+(ecgSeries.length-ecgSeries.filter(v=>v===null).length)+" mẫu hiển thị" :
+    (s.indexed ? " · "+(ecgSeries.length-holes)+" mẫu hiển thị" :
+      " · Gói chưa có số thứ tự")+
+    // (hasGap ? (s.indexed?" · Thiếu "+ecgSeries.filter(v=>v===null).length+" vị trí mẫu":
+    (hasGap ? (s.indexed?" · Thiếu "+holes+" vị trí mẫu":
+      " · Gián đoạn thời gian, chưa xác định mất mẫu") : "");
+}
+
+function renderRealtime(analyze=true) {
+  if(!ecgChart || !ecgStream) return;
+  const {sampleRate,estimated}=ecgStream;
+  prepareTrace(ecgStream,analyze);
+  ecgChart.data.datasets[0].data=ecgStream.display.map((y,i)=>({x:i/sampleRate,y}));
+  if(analyze) {
+    ecgChart.options.scales.y.title.text = estimated ? "Amplitude (mV, estimated)" : "Amplitude (mV)";
+    applyRealtimeScale();
+  }
   ecgChart.update("none");
-
-  addLog(`ECG packet received (${samples.length} samples)`);
 }
 
 function applyRealtimeScale() {
   const full = document.getElementById("realtimeScale").value === "full";
-  const { min, max, clipped } = ecgDisplayRange(ecgSeries, full, 0.02);
+  // const { min, max, clipped } = ecgDisplayRange(ecgSeries, full, 0.02);
+  const { min, max, clipped } = ecgDisplayRange(ecgStream?.display || ecgSeries, full, 0.02);
   ecgChart.options.scales.y.min = min;
   ecgChart.options.scales.y.max = max;
   document.getElementById("realtimeScaleNote").textContent =
@@ -346,12 +574,21 @@ function connectWebSocket() {
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
-      if (msg.type === "prediction" && !streamPaused) windowReview.ingest(msg.data);
+      // if (msg.type === "prediction" && !streamPaused) windowReview.ingest(msg.data);
+      if(msg.device_code && msg.device_code!==examPanel.device) return;
+      if (msg.type === "prediction" && !streamPaused) {
+        windowReview.ingest(msg.data);
+        // if(msg.data.source==="live" && ecgChart) ecgChart.draw();
+        // if(msg.data.source==="live" && ecgChart && ecgStream?.display?.length)
+          // renderRealtime(true);
+        if(msg.data.source==="live" && ecgChart && ecgStream?.display?.length)
+          ecgChart.draw();
+      }
 
       if (msg.type === "telemetry") {
-        if (!streamPaused && msg.data?.ai_status) {
-          windowReview.noteAiStatus(msg.device_code, msg.data.ai_status);
-        }
+        // if (!streamPaused && msg.data?.ai_status) {
+          // windowReview.noteAiStatus(msg.device_code, msg.data.ai_status);
+        // }
         handleTelemetry(msg.data);
       } else if (msg.type === "ecg") {
         handleECG(msg.device_code, msg.data);
@@ -365,7 +602,9 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
-    ecgStream = null;
+    // ecgStream = null;
+    if(ecgStream) ecgStream.interrupted=true;
+    pulseDisplay.clear("Mất kết nối");
     setWsStatus(false);
     addLog("WebSocket disconnected. Reconnecting in 2s...");
     setTimeout(connectWebSocket, 2000);
@@ -382,6 +621,7 @@ function connectWebSocket() {
 const ecgCtx = document.getElementById("ecgChart").getContext("2d");
 // const ecgChart = new Chart(ecgCtx, {
 const ecgChart = typeof Chart === "undefined" ? null : new Chart(ecgCtx, {
+  plugins: [ecgMarks.realtime],
   type: "line",
   data: {
     datasets: [
@@ -401,6 +641,10 @@ const ecgChart = typeof Chart === "undefined" ? null : new Chart(ecgCtx, {
     maintainAspectRatio: false,
     animation: false,
     interaction: { mode: "nearest", axis: "x", intersect: false },
+    parsing: false,
+    normalized: true,
+    spanGaps: false,
+    layout: { padding: {top: 63} },
     scales: {
       x: {
         ticks: { color: "#94a3b8", callback: (value) => value + " s" },
@@ -411,7 +655,8 @@ const ecgChart = typeof Chart === "undefined" ? null : new Chart(ecgCtx, {
         title: { display: true, text: "Time (s)", color: "#94a3b8" },
       },
       y: {
-        ticks: { color: "#94a3b8", callback: (value) => value + " mV" },
+        // ticks: { color: "#94a3b8", callback: (value) => value + " mV" },
+        ticks: { color: "#94a3b8", callback: (value) => +Number(value).toFixed(3) + " mV" },
         grid: { color: ({ tick }) => tick?.value === 0 ? "#64748b" : "#1f2937" },
         // suggestedMin: -2,
         // suggestedMax: 2,
@@ -422,6 +667,7 @@ const ecgChart = typeof Chart === "undefined" ? null : new Chart(ecgCtx, {
     },
     plugins: {
       legend: {
+        display:false,
         labels: { color: "#e5e7eb" },
       },
       tooltip: {
@@ -499,7 +745,8 @@ function appendVitalsPoint(t) {
     : new Date().toLocaleTimeString();
 
   vitalsChart.data.labels.push(label);
-  vitalsChart.data.datasets[0].data.push(t.heart_rate ?? null);
+  // vitalsChart.data.datasets[0].data.push(t.heart_rate ?? null);
+  vitalsChart.data.datasets[0].data.push(t.heart_rate>0 ? t.heart_rate : null);
   vitalsChart.data.datasets[1].data.push(t.spo2 ?? null);
   vitalsChart.data.datasets[2].data.push(t.body_temp ?? null);
 
@@ -516,6 +763,8 @@ function clearCharts() {
   ecgSeries.length = 0;
   ecgStream = null;
   ecgChart.data.datasets[0].data = [];
+  document.getElementById("realtimeInfo").textContent="Đang chờ ECG";
+  ecgMarks.showRhythm("streamRhythm",null);
   applyRealtimeScale();
   ecgChart.update();
 
@@ -649,6 +898,8 @@ el.btnFakeAbnormal.addEventListener("click", sendFakeAbnormal);
 el.btnFakeECG.addEventListener("click", sendFakeECG);
 el.btnClearCharts.addEventListener("click", clearCharts);
 el.btnReloadAlerts.addEventListener("click", loadAlerts);
+// document.getElementById("streamNotch").onchange=renderRealtime;
+document.getElementById("streamNotch").onchange=()=>renderRealtime(true);
 document.getElementById("realtimeScale").onchange = () => {
   if (!ecgChart) return;
   applyRealtimeScale();
@@ -660,5 +911,10 @@ renderAlerts();
 renderLogs();
 setMode("auto");
 setWsStatus(false);
-windowReview.reload(API_BASE);
+// windowReview.reload(API_BASE);
+// connectWebSocket();
+examPanel.init().then(()=>{
+  if(examPanel.filter.value) windowReview.switchExam();
+  else windowReview.reload(API_BASE);
+});
 connectWebSocket();

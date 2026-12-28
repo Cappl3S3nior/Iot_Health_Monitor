@@ -8,6 +8,13 @@
         <link rel="stylesheet" href="style.css?v=ecg-chart-size" />
         <!-- <link rel="stylesheet" href="windows.css" /> -->
         <link rel="stylesheet" href="windows.css?v=clip-1" />
+        <!-- <link rel="stylesheet" href="review.css?v=1" /> -->
+        <!-- <link rel="stylesheet" href="review.css?v=pulse-1" /> -->
+        <!-- <link rel="stylesheet" href="review.css?v=beats-2" /> -->
+        <!-- <link rel="stylesheet" href="review.css?v=flow-3" /> -->
+        <!-- <link rel="stylesheet" href="review.css?v=samples-4" /> -->
+        <!-- <link rel="stylesheet" href="review.css?v=exam-clock-6" /> -->
+        <link rel="stylesheet" href="review.css?v=rhythm-8" />
         <!-- <script src="https://cdn.jsdelivr.net/npm/chart.js"></script> -->
         <script src="vendor/chart-4.5.1.umd.min.js"></script>
     </head>
@@ -41,14 +48,33 @@
                 </div>
             </header>
 
+            <section class="card exam-bar" aria-label="Phiên đo ECG">
+                <form id="examForm">
+                    <label for="patientName">Tên người khám</label>
+                    <input id="patientName" placeholder="Nhập họ và tên" required maxlength="100" autocomplete="off" />
+                    <!-- <button id="startExam" class="primary" type="submit" disabled>Bắt đầu đo</button> -->
+                    <button id="startExam" class="primary" type="submit">Bắt đầu đo</button>
+                    <button id="finishExam" type="button" hidden>Kết thúc đo</button>
+                </form>
+                <div class="exam-state">
+                    <strong id="examStatus" role="status">Đang tải phiên đo…</strong>
+                    <span id="examHint">Chỉ lưu cửa sổ Live nằm trọn trong phiên.</span>
+                    <span id="examClock" role="status" hidden></span>
+                    <span id="examLinkStatus" role="status" hidden></span>
+                </div>
+            </section>
+
             <section class="kpi-grid">
-                <div class="card metric-card" id="card-hr">
+                <!-- <div class="card metric-card" id="card-hr"> -->
+                <div class="card metric-card status-missing" id="card-hr">
                     <div class="metric-title">Heart Rate</div>
                     <div class="metric-value" id="hrValue">--</div>
                     <div class="metric-unit">bpm</div>
+                    <div id="pulseNote" class="pulse-note">Chờ dữ liệu HR</div>
                 </div>
 
-                <div class="card metric-card" id="card-spo2">
+                <!-- <div class="card metric-card" id="card-spo2"> -->
+                <div class="card metric-card status-missing" id="card-spo2">
                     <div class="metric-title">SpO₂</div>
                     <div class="metric-value" id="spo2Value">--</div>
                     <div class="metric-unit">%</div>
@@ -87,6 +113,9 @@
                     </div>
                     <div class="window-tools">
                         <span id="windowDevice"></span>
+                        <select id="examFilter" aria-label="Xem theo phiên đo">
+                            <option value="">Tất cả phiên</option>
+                        </select>
                         <select aria-label="Filter by source" id="windowSource">
                             <option value="">All sources</option>
                             <option value="live">Live only</option>
@@ -115,13 +144,56 @@
                                 <option value="full">Full amplitude</option>
                             </select>
                         </label>
+                        <!-- <span class="mark-key"><b>R</b> ước tính · RR (ms) · <em>N/A/V…</em> tự gán</span> -->
+                        <label class="view-toggle"><input type="checkbox" id="windowNotch" checked> Lọc 50 Hz khi xem Live</label>
+                        <div class="signal-key">
+                            <!-- <span class="r-key">◆ R ước tính</span><span class="rr-key">↔ RR (ms)</span> -->
+                            <span class="r-key">● Chưa phân loại</span><span class="rr-key">↔ RR (ms)</span>
+                            <span class="n-key">● N</span><span class="a-key">▲ A</span><span class="v-key">■ V</span>
+                            <!-- <span>Nhãn nhịp do bạn gán</span> -->
+                            <span class="s-key">▲ S</span>
+                            <!-- <span class="key-help">N? S? V? · gợi ý theo RR và dạng sóng</span> -->
+                            <!-- <span class="key-help">Chữ không có dấu hỏi · MITDB hoặc bạn gán (nền đặc)</span> -->
+                            <span class="key-help" id="beatSource"></span>
+                            <span class="key-help">Nền đặc · nhãn bạn gán</span>
+                        </div>
+                        <div id="windowRhythm" class="rhythm-band" hidden></div>
                         <canvas id="windowTrace" aria-label="ECG from the selected prediction, time in seconds"></canvas>
+                        <div class="mark-caption" id="markCount"></div>
+                        <div class="review-box" id="reviewBox" hidden>
+                            <div class="review-line">
+                                <strong id="windowExam"></strong>
+                                <span id="matchStatus" role="status"></span>
+                            </div>
+                            <div class="review-line">
+                                <label>Nhãn của bạn
+                                    <select id="humanLabel">
+                                        <option value="">Chưa gán</option>
+                                        <option>Normal</option><option>AFib</option><option>Premature</option>
+                                        <option value="Uncertain">Chưa chắc</option>
+                                    </select>
+                                </label>
+                                <label>Nhịp
+                                    <select id="beatIndex" aria-label="Chọn đỉnh R"><option>Chọn đỉnh</option></select>
+                                </label>
+                                <select id="beatTag" aria-label="Gán ký hiệu cho nhịp" disabled>
+                                    <option value="">Bỏ ký hiệu</option>
+                                    <option>N</option><option>A</option><option>V</option>
+                                    <!-- <option>S</option><option>F</option><option>Q</option><option>?</option> -->
+                                    <option>S</option><option>F</option><option>Q</option><option value="?">● Chưa phân loại</option>
+                                </select>
+                                <button id="saveReview" type="button" class="primary" disabled>Lưu đối chiếu</button>
+                                <button id="undoReview" type="button" hidden>Hoàn tác</button>
+                            </div>
+                            <div class="mark-caption" id="beatHint">Chọn đỉnh R trên đồ thị để gán ký hiệu từng nhịp.</div>
+                        </div>
                         <div class="window-stats" id="windowStats"></div>
                         <div class="window-meta" id="windowId"></div>
                     </div>
                     <div>
                         <div class="window-list-title" id="windowCount">Recent windows</div>
                         <div id="windowList" aria-label="Prediction history"></div>
+                        <button type="button" id="olderWindows" hidden>Xem cửa sổ cũ hơn</button>
                     </div>
                 </div>
                 <div class="window-foot">Experimental model · AFib and ectopic scores are independent. Replay is recorded data. Not for diagnosis.</div>
@@ -137,6 +209,19 @@
                     </label>
                     <!-- <span id="realtimeScaleNote" class="ecg-status"></span> -->
                     <span id="realtimeScaleNote" class="ecg-status">Waiting for a live ECG packet</span>
+                    <div class="mark-caption" id="realtimeInfo">R ước tính · RR (ms) · Nhãn AI hiện khi có kết quả Live.</div>
+                    <label class="view-toggle"><input type="checkbox" id="streamNotch" checked> Lọc 50 Hz khi xem</label>
+                    <!-- <div class="signal-key"><span class="r-key">◆ R ước tính</span><span class="rr-key">↔ RR (ms)</span><span>Dải màu phía trên · nhãn AI 10 s</span></div> -->
+                    <div class="signal-key">
+                        <!-- <span class="r-key">◆ R ước tính</span><span class="rr-key">↔ RR (ms)</span> -->
+                        <span class="r-key">● Chưa phân loại</span><span class="rr-key">↔ RR (ms)</span>
+                        <!-- <span class="n-key">● N?</span><span class="s-key">▲ S?</span><span class="v-key">■ V?</span> -->
+                        <!-- <span class="key-help">Gợi ý theo RR và dạng sóng · Dải AI theo cửa sổ 10 s</span> -->
+                        <span class="n-key">● N</span><span class="s-key">▲ S</span><span class="v-key">■ V</span>
+                        <!-- <span class="key-help">Nhãn nhịp ước tính từ RR và dạng sóng · Dải AI theo cửa sổ 10 s</span> -->
+                        <span class="key-help">Nhãn nhịp ước tính · N là dạng nhịp gần mẫu chủ đạo · Dải AI theo cửa sổ 10 s</span>
+                    </div>
+                    <div id="streamRhythm" class="rhythm-band" hidden></div>
                     <div class="chart-frame">
                         <canvas id="ecgChart"></canvas>
                     </div>
@@ -204,9 +289,43 @@
 
         <!-- <script src="windows.js"></script> -->
         <!-- <script src="windows.js?v=ai-status"></script> -->
-        <script src="windows.js?v=clip-1"></script>
+        <!-- <script src="windows.js?v=clip-1"></script> -->
+        <!-- <script src="annotations.js?v=1"></script> -->
+        <!-- <script src="signal-view.js?v=pulse-1"></script> -->
+        <script src="signal-view.js?v=beats-2"></script>
+        <!-- <script src="annotations.js?v=pulse-1"></script> -->
+        <!-- <script src="annotations.js?v=beats-2"></script> -->
+        <!-- <script src="annotations.js?v=flow-3"></script> -->
+        <!-- <script src="annotations.js?v=samples-4"></script> -->
+        <!-- <script src="annotations.js?v=mitdb-5"></script> -->
+        <!-- <script src="annotations.js?v=beat-hints-7"></script> -->
+        <script src="annotations.js?v=rhythm-8"></script>
+        <!-- <script src="review.js?v=1"></script> -->
+        <!-- <script src="review.js?v=pulse-1"></script> -->
+        <!-- <script src="review.js?v=beats-2"></script> -->
+        <!-- <script src="review.js?v=flow-3"></script> -->
+        <!-- <script src="review.js?v=samples-4"></script> -->
+        <!-- <script src="review.js?v=mitdb-5"></script> -->
+        <script src="review.js?v=exam-clock-6"></script>
+        <!-- <script src="windows.js?v=exam-1"></script> -->
+        <!-- <script src="windows.js?v=pulse-1"></script> -->
+        <!-- <script src="windows.js?v=beats-2"></script> -->
+        <!-- <script src="windows.js?v=flow-3"></script> -->
+        <!-- <script src="windows.js?v=samples-4"></script> -->
+        <!-- <script src="windows.js?v=mitdb-5"></script> -->
+        <!-- <script src="windows.js?v=exam-clock-6"></script> -->
+        <!-- <script src="windows.js?v=beat-hints-7"></script> -->
+        <script src="windows.js?v=rhythm-8"></script>
         <!-- <script src="app.js"></script> -->
         <!-- <script src="app.js?v=ecg-chart-size"></script> -->
-        <script src="app.js?v=ai-status"></script>
+        <!-- <script src="app.js?v=ai-status"></script> -->
+        <!-- <script src="app.js?v=exam-1"></script> -->
+        <!-- <script src="app.js?v=pulse-1"></script> -->
+        <!-- <script src="app.js?v=beats-2"></script> -->
+        <!-- <script src="app.js?v=flow-3"></script> -->
+        <!-- <script src="app.js?v=samples-4"></script> -->
+        <!-- <script src="app.js?v=exam-clock-6"></script> -->
+        <!-- <script src="app.js?v=beat-hints-7"></script> -->
+        <script src="app.js?v=rhythm-8"></script>
     </body>
 </html>

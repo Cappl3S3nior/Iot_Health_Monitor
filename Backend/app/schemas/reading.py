@@ -1,6 +1,7 @@
 from datetime import datetime
 # from typing import List, Optional
-from typing import Annotated, List, Optional
+# from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 # from pydantic import BaseModel
 from pydantic import BaseModel, Field
@@ -23,6 +24,8 @@ class ECGWindowStatus(BaseModel):
     stream_drop: Counter
     rejected: Counter
     clip_rejected: Counter = 0
+    completed: Counter | None = None
+    interrupted: Counter | None = None
     queued: Counter
     skipped: Counter
     acquiring: bool
@@ -33,6 +36,7 @@ class TelemetryPayload(BaseModel):
     device_code: str
     timestamp: datetime
     heart_rate: Optional[float] = None
+    pulse_state: Literal["no_contact", "acquiring", "valid", "lost", "unavailable"] | None = None
     spo2: Optional[float] = None
     systolic_bp: Optional[float] = None
     diastolic_bp: Optional[float] = None
@@ -48,3 +52,5 @@ class ECGPayload(BaseModel):
     timestamp: datetime
     sampling_rate: int
     samples: List[float]
+    boot_id: Counter | None = None
+    first_sample: Counter | None = None

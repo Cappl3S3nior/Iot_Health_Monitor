@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.alerts import router as alerts_router
 from app.api.control import router as control_router
 from app.api.ecg import router as ecg_router
+from app.api.exams import router as exams_router
 from app.api.predictions import router as predictions_router
 from app.api.readings import router as readings_router
 from app.config import settings
@@ -41,7 +42,8 @@ app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # allow_origins=["*"],
+    allow_origin_regex=r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -49,6 +51,7 @@ app.add_middleware(
 
 app.include_router(readings_router)
 app.include_router(ecg_router)
+app.include_router(exams_router)
 app.include_router(alerts_router)
 app.include_router(predictions_router)
 app.include_router(control_router)

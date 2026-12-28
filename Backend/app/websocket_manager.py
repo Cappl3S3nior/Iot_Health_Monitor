@@ -25,7 +25,7 @@ class ConnectionManager:
         for conn in self.active_connections:
             try:
                 await conn.send_text(json.dumps(data, default=str))
-                print("[WS] sent:", data.get("type"))
+                # print("[WS] sent:", data.get("type"))
             except Exception:
                 print("[WS] broadcast failed:", e)
                 dead.append(conn)

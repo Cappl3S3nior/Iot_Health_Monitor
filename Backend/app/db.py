@@ -13,7 +13,8 @@ DATABASE_URL = URL.create(
     database=settings.DB_NAME,
 )
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, echo=True)
+# engine = create_engine(DATABASE_URL, pool_pre_ping=True, echo=True)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, hide_parameters=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

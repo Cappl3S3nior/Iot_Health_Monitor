@@ -8,6 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 from app.models.prediction import Prediction
 from app.models.device import Device
+from app.models.ecg_exam import ECGExam
+# from sqlalchemy import or_
+from sqlalchemy import or_, func
+from app.services.exam_clock import exam_clock
 from app.services.device_service import get_or_create_device
 
 LABELS = ("Normal", "AFib", "Premature")
@@ -77,7 +81,21 @@ class WindowPayload(BaseModel):
         }
 
 
-def save_window(db: Session, topic: str, data: dict):
+# def save_window(db: Session, topic: str, data: dict):
+def exam_counts(db, device_id, exam_id=None):
+    """Counts across all pages, including windows saved before clock alignment."""
+    key = Prediction.meta["exam_id"].as_integer()
+    aligned = Prediction.meta["aligned_start_ms"].as_string()
+    query = db.query(key, func.count(Prediction.id), func.count(aligned)).filter(
+        Prediction.device_id == device_id, key.isnot(None),
+        Prediction.meta["source"].as_string() == "live")
+    if exam_id is not None:
+        query = query.filter(key == exam_id)
+    return {eid: {"window_count": count, "legacy_count": count - checked}
+            for eid, count, checked in query.group_by(key)}
+
+
+def save_window(db: Session, topic: str, data: dict, *, received_ms: int | None = None):
     w = WindowPayload.model_validate(data)
     if topic != f"healthcare/{w.device_code}/prediction":
         raise ValueError("Device and topic differ")
@@ -98,6 +116,40 @@ def save_window(db: Session, topic: str, data: dict):
         db.rollback()
         return None
     event = w.event()
+    if w.fixture == -1:
+        # Match by acquisition time, including delayed packets after the exam closes.
+        # Never attach a replay or a window straddling a patient change.
+        # exam = (db.query(ECGExam.id).filter(
+            # ECGExam.device_id == device.id,
+            # ECGExam.started_ms <= event["start_ms"],
+            # or_(ECGExam.ended_ms.is_(None), ECGExam.ended_ms >= w.end_ms),
+        # ).order_by(ECGExam.started_ms.desc()).first())
+        # if exam:
+            # event["exam_id"] = exam.id
+        # Direct imports already use the exam clock. Every MQTT prediction
+        # must have matching ECG observations, even when the offset seems small.
+        start, end = event["start_ms"], w.end_ms
+        if received_ms is not None:
+            match = exam_clock.align(w.device_code, w.window_id, start, end, received_ms)
+            event["received_ms"] = received_ms
+            if match is None:
+                event["clock_state"] = "unverified"
+            else:
+                start += match.offset_ms
+                end += match.offset_ms
+                event.update(clock_state="aligned", clock_offset_ms=match.offset_ms,
+                             clock_margin_ms=match.margin_ms, aligned_start_ms=start,
+                             aligned_end_ms=end)
+                start -= match.margin_ms
+                end += match.margin_ms
+        if event.get("clock_state") != "unverified":
+            matches = (db.query(ECGExam.id).filter(
+                ECGExam.device_id == device.id,
+                ECGExam.started_ms <= start,
+                or_(ECGExam.ended_ms.is_(None), ECGExam.ended_ms >= end),
+            ).limit(2).all())
+            if len(matches) == 1:
+                event["exam_id"] = matches[0].id
     db.add(
         Prediction(
             device_id=device.id,
@@ -107,5 +159,12 @@ def save_window(db: Session, topic: str, data: dict):
             meta=event,
         )
     )
+    # db.commit()
+    # return {"type": "prediction", "device_code": w.device_code, "data": event}
+    if "exam_id" in event:
+        db.flush()
+        counts = exam_counts(db, device.id, event["exam_id"])
+        # Include the current total on the socket only, never freeze it in JSON.
+        event = {**event, **counts[event["exam_id"]]}
     db.commit()
     return {"type": "prediction", "device_code": w.device_code, "data": event}

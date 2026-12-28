@@ -1,0 +1,82 @@
+.pulse-note {margin-top:6px; font-size:12px; line-height:1.35; color:#b6cbe0;}
+.signal-key, .view-toggle {display:flex; flex-wrap:wrap; align-items:center; gap:7px 16px; color:#a9bcd4; font-size:13px; margin:5px 0 10px;}
+.signal-key span {white-space:nowrap;}
+.signal-key .r-key {color:#65deff;font-weight:bold;}
+.signal-key .rr-key {color:#ffd479;font-weight:bold;}
+.signal-key .n-key {color:#60e6a5;}
+.signal-key .a-key {color:#d9a1ff;}
+.signal-key .v-key {color:#ff8397;}
+.signal-key .s-key {color:#ffb080;}
+.signal-key .key-help {white-space:normal;line-height:1.45;}
+.metric-card.status-missing {outline:2px dashed #db626b;outline-offset:-3px;}
+.metric-card.status-missing .metric-unit::after {
+  content:" · Chưa có số đo";font-size:12px;color:#ff98a2;
+}
+.view-toggle {display:inline-flex;gap:5px;color:#b6deee;cursor:pointer;}
+.view-toggle input {accent-color:#4dd7be;}
+#windowNotch:disabled {cursor:default;}
+#realtimeInfo {font-variant-numeric:tabular-nums;}
+.rhythm-band {
+  --ink:#b4c5dc;
+  margin:0 0 7px; padding:7px 12px; border-radius:5px;
+  background:#0a1929; border-left:3px solid var(--ink);
+  color:var(--ink); font:600 13px/1.5 system-ui,sans-serif;
+  white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.rhythm-band[data-rhythm="(N"] {--ink:#60e6a5;}
+.rhythm-band[data-rhythm="(B"] {--ink:#ffc678;}
+.rhythm-band[data-rhythm="(AFIB"] {--ink:#ff99ab;}
+#liveAiStatus {white-space:pre-line;line-height:1.5;font-variant-numeric:tabular-nums;}
+.exam-bar, #examForm, .review-line, .review-line label {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+}
+.exam-bar { margin-bottom:18px; gap:14px 30px; border-color:#29435a; background:#101e30; }
+.exam-bar label,.review-line strong { font-size:15px; color:#e1ebf8; }
+.exam-state {display:grid; gap:5px; font-size:14px; color:#8cdecb; overflow-wrap:anywhere;}
+.exam-bar input,.review-box select,.exam-bar button,.review-box button,#olderWindows {
+  font:inherit; padding:9px 12px; background:#122338; border:1px solid #334a65; border-radius:8px; color:#eaf3ff;
+}
+.exam-bar input { width:min(270px,100%); min-width:0; background:#091421; }
+.exam-bar input::placeholder {color:#859ab5;}
+.exam-bar button,.review-box button,#olderWindows {font-size:14px;cursor:pointer;}
+.exam-bar button.primary,.review-box button.primary { color:#052b2c; background:#60dfc4; font-weight:700; border-color:#60dfc4; }
+#finishExam {color:#ffca96;border-color:#916748;}
+#examStatus[data-error="true"] {color:#ff9a9a;}
+.exam-state {flex:1 1 300px;}
+#examClock {color:#ffc578;line-height:1.4;}
+#examClock[data-ready="true"] {color:#a6d4ee;}
+#examLinkStatus {color:#ffc578;}
+button:disabled,select:disabled {opacity:.52;cursor:default;}
+button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid #64ccff;outline-offset:2px;}
+#windowTrace {height:285px; cursor:crosshair;}
+#windowList {max-height:500px;}
+#windowList[inert] {opacity:.65;}
+#examFilter {max-width:min(270px,100%);}
+.mark-key, .mark-caption, .exam-state span, #matchStatus {
+  font-size:13px; line-height:1.5; color:#a6bad3;
+}
+.mark-key {margin-left:8px;}
+.mark-key b {color:#71dcff;}
+.mark-key em {font-style:normal;color:#ffcd76;}
+.mark-caption {margin-top:5px;overflow-wrap:anywhere;}
+#markCount[data-mismatch="true"],#matchStatus[data-match="no"] {color:#ffca84;}
+#matchStatus[data-match="yes"] {color:#52dfb4;}
+.review-box {background:#0c192a;border:1px solid #243c53;border-radius:12px;padding:12px;margin-top:10px;}
+.review-line {font-size:13px; color:#bdd0e7;gap:8px;}
+.review-line:first-child {justify-content:space-between;margin-bottom:10px;overflow-wrap:anywhere;}
+.review-box select {padding:8px;}
+#olderWindows {width:100%;margin-top:6px;}
+#realtimeInfo {margin:0 0 6px;}
+#windowList .review-note {display:block;font-size:11px;color:#a7bad2;font-weight:normal;margin-top:3px;overflow-wrap:anywhere;}
+@media(max-width:850px) {
+  .topbar {align-items:flex-start;flex-direction:column;}
+  .app {padding:10px;}
+  .window-tools,#examForm, .exam-state {min-width:0;width:100%;}
+  #examForm input {width:100%;}
+  #windowList {max-height:210px;}
+  .mark-key {display:block;margin:0 0 8px;}
+  #windowTrace {height:250px;}
+  .review-box {padding:10px;}
+  .review-line label {flex-wrap:wrap;}
+  .main-grid,.chart-grid {grid-template-columns:minmax(0,1fr);}
+}

@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.predictions import get_windows
 from app.models.prediction import Prediction
 from app.models.device import Device
+from app.models.ecg_exam import ECGExam
 from app.services.window_service import save_window
 from app import mqtt_client
 
@@ -50,7 +51,8 @@ def payload():
 class TestWindows(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")
-        for table in [Device.__table__, Prediction.__table__]:
+        # for table in [Device.__table__, Prediction.__table__]:
+        for table in [Device.__table__, Prediction.__table__, ECGExam.__table__]:
             table.create(self.engine)
         self.sessions = sessionmaker(bind=self.engine)
 
